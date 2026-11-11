@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace BiUM.Infrastructure.Services.Caching.Redis;
@@ -474,6 +475,33 @@ public class RedisClient : IRedisClient
         }
 
         return _database.KeyExpireAsync(key, expiresIn);
+    }
+
+    public async Task<long> IncrementAsync(string key, TimeSpan? expiry = null, CancellationToken cancellationToken = default)
+    {
+        _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");
+
+        if (string.IsNullOrEmpty(key))
+        {
+            throw new ArgumentNullException(nameof(key), "Key cannot be null or empty.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        RedisValue expires = expiry.HasValue && expiry.Value > TimeSpan.Zero ? (long)Math.Ceiling(expiry.Value.TotalMilliseconds) : string.Empty;
+
+        try
+        {
+            var redisResult = await _database.ScriptEvaluateAsync(RedisScripts.IncrementWithExpiryScript, [(RedisKey)key], [expires]);
+
+            return (long)redisResult;
+        }
+        catch (RedisException ex)
+        {
+            _logger.LogError(ex, "Redis INCR failed for key '{Key}' on client '{OptionsName}' (endpoint(s): {Endpoints}).", key, _optionsName, DescribeEndpoints());
+
+            throw;
+        }
     }
 
     public async Task<string?> GetRawAsync(string key)

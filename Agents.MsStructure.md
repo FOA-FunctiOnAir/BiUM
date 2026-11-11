@@ -96,7 +96,7 @@ Static parameter values (`BiApp.Parameters` / `GetParameterValueByParameterId`) 
 
 **`ApplyExcludedIds`** / **`ApplyIncludedIds`**: `BiUM.Specialized.Database.Extensions` — `IQueryable<TSource>` where `TSource : IEntity`, plus an `IEnumerable` overload with `getId`. Use **`ApplyExcludedIds`** on the paginated query only; do not apply before `MergeSelectedIdsAsync`. Use **`ApplyIncludedIds`** when an empty allow-list should mean **no id restriction** (optional filter).
 
-**`ApplyForNamesIds`**: For **`GetFw*ForNames`** only — null or empty **`ids`** yields **no rows**; otherwise restrict to the given id list. Optional **`Expression<Func<TSource, Guid>>`** selector when the lookup key is not entity **`Id`** (e.g. **BiApp.EnergyTracking** `AssetId`).
+**`ApplyForNamesIds`**: For **`GetFw*ForNames`** only — null or empty **`ids`** yields **no rows**; otherwise restrict to the given id list. Optional **`Expression<Func<TSource, Guid>>`** selector when the lookup key is not entity **`Id`** (e.g. **BiApp.Energy.Tracking** `AssetId`).
 
 **`ToForParameterPaginatedListAsync`**: single-call pipeline for ForParameter repositories (`ApplyExcludedIds` + `ToPaginatedListAsync` + `MergeSelectedIdsAsync`). Pass **`PaginationQuery.ToPageBaseQuery(pageStart, pageSize)`** (or the convenience `pageStart`/`pageSize` overload on `ToForParameterPaginatedListAsync` only).
 
@@ -135,7 +135,7 @@ Framework and dynamic UI resolve stored **Guids** to human-readable labels via *
 | **Query** | `record GetFwXForNamesQuery : BaseForValuesQueryDto<GetFwXForNamesDto>`. Inherits **`Ids`** from `BaseQuery`. Optional extra props only when required (e.g. **BiApp.Parameters** `GetFwParameterValuesForNames` uses **`Id`** from `BaseQuery` for the parameter definition id). |
 | **Handler** | `IForValuesQueryHandler<GetFwXForNamesQuery, GetFwXForNamesDto>` — `ValidationHelper.CheckNull(query?.Ids)` → `ApiResponse.EmptyArray<Dto>()` before the repository call; then forward `query.Ids` (and domain props such as `query.Id` when present). |
 | **Controller** | `Task<ApiResponse<IList<Dto>>> GetFwXForNames([FromQuery] GetFwXForNamesQuery query)` |
-| **DTO** | `GetFwXForNamesDto : BaseForValuesDto<TEntity>` (`Id`, `Name`); entity → DTO mapping via base `IMapFrom<TEntity>` (override `Mapping` when the display key is not entity `Id`, e.g. **BiApp.EnergyTracking** `GetFwAssetIdForNames` maps `AssetId` → `Id`, `AssetName` → `Name`). |
+| **DTO** | `GetFwXForNamesDto : BaseForValuesDto<TEntity>` (`Id`, `Name`); entity → DTO mapping via base `IMapFrom<TEntity>` (override `Mapping` when the display key is not entity `Id`, e.g. **BiApp.Energy.Tracking** `GetFwAssetIdForNames` maps `AssetId` → `Id`, `AssetName` → `Name`). |
 | **Repository impl** | Build filtered `IQueryable` → **`ApplyForNamesIds(ids)`** on the stored id column (or **`ApplyForNamesIds(ids, x => x.{Column})`** when the display key is not entity `Id`). Only rows whose id is in **`ids`** are returned; null/empty **`ids`** returns no rows. Map with **`ToListAsync`** / **`ProjectToListAsync`**, **not** `ToPaginatedListAsync`; return `new ApiResponse<IList<Dto>> { Value = items }`. |
 
 Do not use `BaseQueryDto<List<>>`, `IQueryHandler`, or `PaginatedApiResponse` for ForNames endpoints. Cross-service enrichment (e.g. **BiApp.Stocks** composed stock labels) still applies the ids filter on the local entity **before** outbound calls.

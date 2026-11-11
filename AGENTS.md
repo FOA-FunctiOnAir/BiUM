@@ -74,7 +74,7 @@ graph TD
 
 - **`BiUM.Infrastructure`**: Concrete implementations of Core.
     - `Persistence/`: EF Core base implementations, `ValueConverters/EncryptedDataValueConverter`, `Extensions/ModelBuilderEncryptedDataExtensions` (apply `[EncryptedData]` conversion from model with encryption key).
-    - `Services/`: FileService (`SimpleHtmlToPdf`), Redis: `ConfigureInfrastructureServices` registers the default client only (`AddBiUMRedisClients(configuration)` bound to `RedisOptions:Default`). Extra clients (`RedisOptions:<ChildKey>`): call `services.AddBiUMRedisClients(configuration, "<ChildKey>")` from the consuming microservice—repeat per additional client; duplicate keys are ignored. Details: [Agents.Redis.md](Agents.Redis.md). Extensions live in `Microsoft.Extensions.DependencyInjection` (same namespace as `IServiceCollection`). RabbitMQ: `AddBiUMRabbitMqClients(configuration)` registers the default broker (`RabbitMQOptions:Default`, required: section present, `Enable` true, non-empty `Hostname`), unkeyed `IRabbitMQClient`, shared listener/health check/event handlers; optional named brokers via `AddBiUMRabbitMqClients(configuration, "<ChildKey>")` with `[FromKeyedServices("<ChildKey>")] IRabbitMQClient` where needed. Inter-service HTTP client: see [Agents.HttpClientService.md](Agents.HttpClientService.md). `Services/Compensation/`: `CompensationSessionFinalizedPublisher`.
+    - `Services/`: FileService (`SimpleHtmlToPdf`), Redis: `ConfigureInfrastructureServices` registers the default client only (`AddBiUMRedisClients(configuration)` bound to `RedisOptions:Default`). `IRedisClient.IncrementAsync` provides an atomic `INCR` counter with expiry on first increment (fixed-window rate limits). Extra clients (`RedisOptions:<ChildKey>`): call `services.AddBiUMRedisClients(configuration, "<ChildKey>")` from the consuming microservice—repeat per additional client; duplicate keys are ignored. Details: [Agents.Redis.md](Agents.Redis.md). Extensions live in `Microsoft.Extensions.DependencyInjection` (same namespace as `IServiceCollection`). RabbitMQ: `AddBiUMRabbitMqClients(configuration)` registers the default broker (`RabbitMQOptions:Default`, required: section present, `Enable` true, non-empty `Hostname`), unkeyed `IRabbitMQClient`, shared listener/health check/event handlers; optional named brokers via `AddBiUMRabbitMqClients(configuration, "<ChildKey>")` with `[FromKeyedServices("<ChildKey>")] IRabbitMQClient` where needed. Inter-service HTTP client: see [Agents.HttpClientService.md](Agents.HttpClientService.md). `Services/Compensation/`: `CompensationSessionFinalizedPublisher`.
 
 - **`BiUM.Contract`**: Shared resources.
     - `Models/Api/`: `ApiResponse`, `ApiResponseLogSummary` (log metni için mesaj özeti).
@@ -119,9 +119,10 @@ graph TD
 - [BiApp.Collections](../BiApp.Collections/AGENTS.md)
 - [BiApp.Configuration](../BiApp.Configuration/AGENTS.md) (see also business deep-dives in that repo)
 - [BiApp.Customers](../BiApp.Customers/AGENTS.md)
+- [BiApp.Device.CallGuard](../BiApp.Device.CallGuard/AGENTS.md)
 - [BiApp.Diagram](../BiApp.Diagram/AGENTS.md)
 - [BiApp.Dms](../BiApp.Dms/AGENTS.md)
-- [BiApp.EnergyTracking](../BiApp.EnergyTracking/AGENTS.md)
+- [BiApp.Energy.Tracking](../BiApp.Energy.Tracking/AGENTS.md)
 - [BiApp.Expenses](../BiApp.Expenses/AGENTS.md)
 - [BiApp.Foactor](../BiApp.Foactor/AGENTS.md)
 - [BiApp.HumanResources.Absence](../BiApp.HumanResources.Absence/AGENTS.md)

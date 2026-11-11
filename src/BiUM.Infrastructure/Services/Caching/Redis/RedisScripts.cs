@@ -36,6 +36,17 @@ public static class RedisScripts
             return 0
         end";
 
+    public static string IncrementWithExpiryScript { get; } = @"
+        local key = KEYS[1]
+        local expires = ARGV[1]
+        local value = redis.call('incr', key)
+
+        if value == 1 and expires ~= '' then
+            redis.call('pexpire', key, expires)
+        end
+
+        return value";
+
     public static RedisResult ReplaceIfEqual(IDatabase redis, RedisKey key, RedisValue value, RedisValue expected, object expires, CommandFlags flags = CommandFlags.None)
     {
         var result = (long)redis.ScriptEvaluate(ReplaceIfEqualScript, [key], [value, expected, (RedisValue)(expires?.ToString() ?? "")], flags);

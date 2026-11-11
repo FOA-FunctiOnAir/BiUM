@@ -69,7 +69,7 @@ await db.DropRangePartitionsBeforeAsync(set, before, ct);
 
 - **sample2 (Test2)**: `Databases:Metrics`, `Test2.Infrastructure/Persistence/Native/SampleMetrics.cs` (migration, `SampleMetricMerge` DoUpdate, `SampleMetricRangeQuery`, `DeleteSampleMetricsCommand`, günlük partition seti) ve `TestNativeDatabaseController` (`EnsurePartitions`, `WriteMetrics`, `GetMetrics`, `DeleteMetrics`); istekler `sample2/http-examples.http`. Aynı dosyada platform event (`TestPlatformEventController`, `SamplePlatformEventHandler`) ve Redis kilit (`TestRedis/AcquireLock`, `ReleaseLock`) örnekleri de var.
 - **Unit testler**: `tests/BiUM.Tests/Database/DatabaseConfigurationExtensionsTests`, `Database/Native/NativeDatabaseRegistrationTests` (kayıt, migration filtreleme, idempotency, tip/bağlantı doğrulaması), `Database/Native/NpgsqlNativeDatabaseSqlTests` (merge/COPY/partition SQL üretimi, partition adı parse, tip eşlemesi). PostgreSQL gerektiren davranış (COPY, migration çalıştırma) sample2 üzerinden doğrulanır.
-- BiApp.EnergyTracking: `Databases:Readings` (`energy_tracking_readings`), `ReadingRowMerge`, `LatestReadingsQuery`, günlük/aylık/yıllık partition setleri — ayrıntı: [BiApp.EnergyTracking Agents.Readings.md](../BiApp.EnergyTracking/Agents.Readings.md).
+- BiApp.Energy.Tracking: `Databases:Readings` (`energy_tracking_readings`), `ReadingRowMerge`, `LatestReadingsQuery`, günlük/aylık/yıllık partition setleri — ayrıntı: [BiApp.Energy.Tracking Agents.Readings.md](../BiApp.Energy.Tracking/Agents.Readings.md).
 
 ## 6. AI ajanları için
 

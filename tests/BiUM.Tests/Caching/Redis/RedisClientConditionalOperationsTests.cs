@@ -130,4 +130,43 @@ public sealed class RedisClientConditionalOperationsTests
         values[2].ToString().Should().Be("2000");
         _database.Verify(d => d.ScriptEvaluateAsync(RedisScripts.ReplaceIfEqualScript, It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()), Times.Once);
     }
+
+    [Fact]
+    public async Task IncrementAsync_passes_expiry_in_milliseconds_and_returns_counter()
+    {
+        RedisKey[]? keys = null;
+        RedisValue[]? values = null;
+
+        _database
+            .Setup(d => d.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()))
+            .Callback<string, RedisKey[], RedisValue[], CommandFlags>((_, k, v, _) =>
+            {
+                keys = k;
+                values = v;
+            })
+            .ReturnsAsync(RedisResult.Create(3));
+
+        var counter = await CreateClient().IncrementAsync("counter:key", TimeSpan.FromSeconds(60));
+
+        counter.Should().Be(3);
+        keys![0].ToString().Should().Be("counter:key");
+        values![0].ToString().Should().Be("60000");
+        _database.Verify(d => d.ScriptEvaluateAsync(RedisScripts.IncrementWithExpiryScript, It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task IncrementAsync_without_expiry_passes_empty_expiry()
+    {
+        RedisValue[]? values = null;
+
+        _database
+            .Setup(d => d.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()))
+            .Callback<string, RedisKey[], RedisValue[], CommandFlags>((_, _, v, _) => values = v)
+            .ReturnsAsync(RedisResult.Create(1));
+
+        var counter = await CreateClient().IncrementAsync("counter:key");
+
+        counter.Should().Be(1);
+        values![0].ToString().Should().BeEmpty();
+    }
 }

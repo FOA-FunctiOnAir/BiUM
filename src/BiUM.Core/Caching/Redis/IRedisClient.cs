@@ -1,6 +1,7 @@
 using BiUM.Contract.Models.Caching.Redis;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace BiUM.Core.Caching.Redis;
@@ -20,6 +21,7 @@ public interface IRedisClient : IDisposable
     Task<bool> ExistsAsync(string key);
     Task<TimeSpan?> GetExpirationAsync(string key);
     Task<bool> SetExpirationAsync(string key, TimeSpan expiresIn);
+    Task<long> IncrementAsync(string key, TimeSpan? expiry = null, CancellationToken cancellationToken = default);
     Task<IEnumerable<string>> ScanKeysAsync(string pattern = "*");
     Task<string?> GetRawAsync(string key);
     Task<IDictionary<string, string>> GetServerInfoAsync();

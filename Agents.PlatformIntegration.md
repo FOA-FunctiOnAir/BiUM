@@ -71,7 +71,7 @@ Microservices that **own** event metadata (Configuration) or need local override
 
 Sample: sample2 `Test2PlatformEventDispatcher` + `SamplePlatformEventHandler` (`test2-sample-event`); `TestSchedulerEventController.Trigger` repeats BiApp.Scheduler `RunScheduledTaskService.Execute` (same correlation context, `SchedulerTriggerType.PublishEvent`, definition from Configuration through `HttpClientsOptions:Domains:configuration`) and `TestPlatformEventController.GetLastReceived` shows what the handler received (`sample2/http-examples.http`).
 
-Example: BiApp.EnergyTracking `EnergyTrackingPlatformEventDispatcher`, `CollectionTickPlatformEventHandler` (`energytracking-collection-tick`), `PartitionMaintenancePlatformEventHandler` (`energytracking-partition-maintenance`).
+Example: BiApp.Energy.Tracking `EnergyTrackingPlatformEventDispatcher`, `CollectionTickPlatformEventHandler` (`energytracking-collection-tick`), `PartitionMaintenancePlatformEventHandler` (`energytracking-partition-maintenance`).
 
 ## 5. Dynamic API surface
 

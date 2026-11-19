@@ -31,6 +31,7 @@ public sealed class CompensationService : ICompensationService
     private readonly IRabbitMQClient? _rabbitMQClient;
     private readonly IRabbitMQSerializer? _serializer;
     private readonly ILogger<CompensationService>? _logger;
+    private readonly IEnumerable<ICompensationCommitHookDispatcher> _hookDispatchers;
 
     public CompensationService(
         IDbContext dbContext,
@@ -38,7 +39,8 @@ public sealed class CompensationService : ICompensationService
         ICorrelationContextAccessor correlationContextAccessor,
         IRabbitMQClient? rabbitMQClient = null,
         IRabbitMQSerializer? serializer = null,
-        ILogger<CompensationService>? logger = null)
+        ILogger<CompensationService>? logger = null,
+        IEnumerable<ICompensationCommitHookDispatcher>? hookDispatchers = null)
     {
         _dbContext = dbContext as BaseDbContext
             ?? throw new ArgumentException("IDbContext must be BaseDbContext for compensation.", nameof(dbContext));
@@ -47,6 +49,7 @@ public sealed class CompensationService : ICompensationService
         _rabbitMQClient = rabbitMQClient;
         _serializer = serializer;
         _logger = logger;
+        _hookDispatchers = hookDispatchers ?? [];
     }
 
     // CommitSessionAsync/RollbackSessionAsync'in kendi SaveChangesAsync çağrısı, EntitySaveChangesInterceptor'ı
@@ -77,44 +80,188 @@ public sealed class CompensationService : ICompensationService
 
     public async Task CommitSessionAsync(Guid compensationSessionId, CancellationToken cancellationToken)
     {
-        var pending = await _dbContext.DomainCompensationSnapshots
-            .Where(s => s.CompensationSessionId == compensationSessionId && s.State == (int)CompensationSnapshotRowState.Pending)
-            .OrderBy(s => s.Version)
-            .ToListAsync(cancellationToken);
+        await RunInTransactionAsync(async () =>
+        {
+            var pending = await _dbContext.DomainCompensationSnapshots
+                .AsNoTracking()
+                .Where(s => s.CompensationSessionId == compensationSessionId && s.State == (int)CompensationSnapshotRowState.Pending)
+                .OrderBy(s => s.Version)
+                .ToListAsync(cancellationToken);
 
+            var claimed = await ClaimSnapshotsAsync(pending, CompensationSnapshotRowState.Committed, cancellationToken);
+
+            if (claimed.Count == 0)
+            {
+                return;
+            }
+
+            await PrefetchEntitiesAsync(claimed, cancellationToken);
+
+            var hookEntries = new List<(object Entity, CompensationSnapshotOperationType OperationType)>();
+
+            foreach (var snap in claimed)
+            {
+                if (!string.IsNullOrEmpty(snap.EntityClrTypeName))
+                {
+                    var clr = ResolveEntityType(snap.EntityClrTypeName);
+
+                    if (clr is null)
+                    {
+                        continue;
+                    }
+
+                    var entity = await _dbContext.FindAsync(clr, [snap.EntityId], cancellationToken);
+
+                    if (entity is null)
+                    {
+                        continue;
+                    }
+
+                    hookEntries.Add((entity, (CompensationSnapshotOperationType)snap.OperationType));
+
+                    if (entity is ICompensatableEntity c)
+                    {
+                        c.CStatus = CompensationStatusCodes.Committed;
+                        c.CompensationSessionId = null;
+                    }
+                }
+                else if (snap.ApplicationId.HasValue && !string.IsNullOrEmpty(snap.SnapshotTableName))
+                {
+                    await CommitCrudRowAsync(snap, cancellationToken);
+                }
+            }
+
+            await DispatchHooksAsync(hookEntries, rollback: false, cancellationToken);
+
+            await SaveChangesWithoutReprocessingAsync(cancellationToken);
+        }, cancellationToken);
+    }
+
+    private async Task RunInTransactionAsync(Func<Task> work, CancellationToken cancellationToken)
+    {
+        var database = _dbContext.Database;
+
+        if (!database.IsRelational() || database.CurrentTransaction is not null)
+        {
+            await work();
+
+            return;
+        }
+
+        var strategy = database.CreateExecutionStrategy();
+
+        await strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await database.BeginTransactionAsync(cancellationToken);
+
+            await work();
+
+            await transaction.CommitAsync(cancellationToken);
+        });
+    }
+
+    private async Task<List<DomainCompensationSnapshot>> ClaimSnapshotsAsync(
+        List<DomainCompensationSnapshot> pending,
+        CompensationSnapshotRowState target,
+        CancellationToken cancellationToken)
+    {
         var now = DateTime.UtcNow;
 
-        await PrefetchEntitiesAsync(pending, cancellationToken);
-
-        foreach (var snap in pending)
+        if (!_dbContext.Database.IsRelational())
         {
-            snap.State = (int)CompensationSnapshotRowState.Committed;
-            snap.ProcessedAt = now;
+            var tracked = new List<DomainCompensationSnapshot>();
 
-            if (!string.IsNullOrEmpty(snap.EntityClrTypeName))
+            foreach (var snap in pending)
             {
-                var clr = ResolveEntityType(snap.EntityClrTypeName);
+                var entity = await _dbContext.DomainCompensationSnapshots.FindAsync([snap.Id], cancellationToken);
 
-                if (clr is null)
+                if (entity is null || entity.State != (int)CompensationSnapshotRowState.Pending)
                 {
                     continue;
                 }
 
-                var entity = await _dbContext.FindAsync(clr, [snap.EntityId], cancellationToken);
+                entity.State = (int)target;
+                entity.ProcessedAt = now;
 
-                if (entity is ICompensatableEntity c)
-                {
-                    c.CStatus = CompensationStatusCodes.Committed;
-                    c.CompensationSessionId = null;
-                }
+                tracked.Add(snap);
             }
-            else if (snap.ApplicationId.HasValue && !string.IsNullOrEmpty(snap.SnapshotTableName))
+
+            return tracked;
+        }
+
+        var claimed = new List<DomainCompensationSnapshot>();
+
+        foreach (var snap in pending)
+        {
+            var affected = await _dbContext.DomainCompensationSnapshots
+                .IgnoreQueryFilters()
+                .Where(s => s.Id == snap.Id && s.State == (int)CompensationSnapshotRowState.Pending)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.State, (int)target)
+                    .SetProperty(x => x.ProcessedAt, now), cancellationToken);
+
+            if (affected == 1)
             {
-                await CommitCrudRowAsync(snap, cancellationToken);
+                claimed.Add(snap);
             }
         }
 
-        await SaveChangesWithoutReprocessingAsync(cancellationToken);
+        return claimed;
+    }
+
+    private async Task DispatchHooksAsync(
+        List<(object Entity, CompensationSnapshotOperationType OperationType)> entries,
+        bool rollback,
+        CancellationToken cancellationToken)
+    {
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        var dispatchers = _hookDispatchers.ToList();
+
+        if (dispatchers.Count == 0)
+        {
+            return;
+        }
+
+        var merged = entries
+            .GroupBy(e => e.Entity, ReferenceEqualityComparer.Instance)
+            .Select(g =>
+            {
+                var operations = g.Select(x => x.OperationType).ToList();
+
+                var operation = operations.Contains(CompensationSnapshotOperationType.Insert)
+                    ? CompensationSnapshotOperationType.Insert
+                    : operations.Contains(CompensationSnapshotOperationType.Delete)
+                        ? CompensationSnapshotOperationType.Delete
+                        : CompensationSnapshotOperationType.Update;
+
+                return (Entity: g.Key, OperationType: operation);
+            })
+            .ToList();
+
+        foreach (var dispatcher in dispatchers)
+        {
+            var matching = merged
+                .Where(e => dispatcher.EntityType.IsInstanceOfType(e.Entity))
+                .ToList();
+
+            if (matching.Count == 0)
+            {
+                continue;
+            }
+
+            if (rollback)
+            {
+                await dispatcher.RollbackAsync(matching, cancellationToken);
+            }
+            else
+            {
+                await dispatcher.CommitAsync(matching, cancellationToken);
+            }
+        }
     }
 
     private static readonly MethodInfo _prefetchMethodDef =
@@ -152,31 +299,61 @@ public sealed class CompensationService : ICompensationService
 
     public async Task RollbackSessionAsync(Guid compensationSessionId, CancellationToken cancellationToken)
     {
-        var pending = await _dbContext.DomainCompensationSnapshots
-            .Where(s => s.CompensationSessionId == compensationSessionId && s.State == (int)CompensationSnapshotRowState.Pending)
-            .OrderByDescending(s => s.Version)
-            .ToListAsync(cancellationToken);
-
-        var now = DateTime.UtcNow;
-
-        foreach (var snap in pending)
+        await RunInTransactionAsync(async () =>
         {
-            if (!string.IsNullOrEmpty(snap.EntityClrTypeName))
+            var pending = await _dbContext.DomainCompensationSnapshots
+                .AsNoTracking()
+                .Where(s => s.CompensationSessionId == compensationSessionId && s.State == (int)CompensationSnapshotRowState.Pending)
+                .OrderByDescending(s => s.Version)
+                .ToListAsync(cancellationToken);
+
+            var claimed = await ClaimSnapshotsAsync(pending, CompensationSnapshotRowState.RolledBack, cancellationToken);
+
+            if (claimed.Count > 0)
             {
-                await RollbackEntitySnapshotAsync(snap, cancellationToken);
+                var hookEntries = new List<(object Entity, CompensationSnapshotOperationType OperationType)>();
+
+                foreach (var snap in claimed)
+                {
+                    if (string.IsNullOrEmpty(snap.EntityClrTypeName) || (CompensationSnapshotOperationType)snap.OperationType == CompensationSnapshotOperationType.Delete)
+                    {
+                        continue;
+                    }
+
+                    var clr = ResolveEntityType(snap.EntityClrTypeName);
+
+                    if (clr is null)
+                    {
+                        continue;
+                    }
+
+                    var entity = await _dbContext.FindAsync(clr, [snap.EntityId], cancellationToken);
+
+                    if (entity is not null)
+                    {
+                        hookEntries.Add((entity, (CompensationSnapshotOperationType)snap.OperationType));
+                    }
+                }
+
+                await DispatchHooksAsync(hookEntries, rollback: true, cancellationToken);
+
+                foreach (var snap in claimed)
+                {
+                    if (!string.IsNullOrEmpty(snap.EntityClrTypeName))
+                    {
+                        await RollbackEntitySnapshotAsync(snap, cancellationToken);
+                    }
+                    else if (snap.ApplicationId.HasValue && !string.IsNullOrEmpty(snap.SnapshotTableName))
+                    {
+                        await RollbackCrudSnapshotAsync(snap, cancellationToken);
+                    }
+                }
+
+                await SaveChangesWithoutReprocessingAsync(cancellationToken);
             }
-            else if (snap.ApplicationId.HasValue && !string.IsNullOrEmpty(snap.SnapshotTableName))
-            {
-                await RollbackCrudSnapshotAsync(snap, cancellationToken);
-            }
 
-            snap.State = (int)CompensationSnapshotRowState.RolledBack;
-            snap.ProcessedAt = now;
-        }
-
-        await SaveChangesWithoutReprocessingAsync(cancellationToken);
-
-        await DiscardPendingEventsAsync(compensationSessionId, cancellationToken);
+            await DiscardPendingEventsAsync(compensationSessionId, cancellationToken);
+        }, cancellationToken);
     }
 
     public async Task DispatchPendingEventsAsync(Guid compensationSessionId, CancellationToken cancellationToken)

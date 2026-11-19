@@ -28,7 +28,14 @@ HTTP `POST /Compensation/commit|rollback` **yoktur**. Acil durum veya yeniden de
 - **Dinamik CRUD**: `ApplicationId`, `SnapshotTableName`, `OperationType`, `OldDataJson` ile PostgreSQL / MSSQL için şema `t_{app16}_{tenant16}` kuralına göre çözülür (`ResolveSchema`).
 - **`Databases:Default:Type`** yapılandırması: `CommitCrudRowAsync` / `RollbackCrudSnapshotAsync` için; varsayılan mantık kaynakta PostgreSQL.
 
-Yerel commit/rollback yalnızca **Pending** anlık görüntü satırlarında işlem yapar; tekrarlayan olay teslimatları pratikte **idempotent** kalır.
+Yerel commit/rollback yalnızca **Pending** anlık görüntü satırlarında işlem yapar. Her satır önce atomik olarak **sahiplenilir** (`UPDATE … SET STATE = Committed|RolledBack WHERE ID = … AND STATE = Pending`); etkilenen satır yoksa (aynı oturumu eşzamanlı işleyen başka çağrı, örn. `CompensatableApiActionFilter` yerel commit'i ile kendi yayınladığı olayın tüketimi veya RabbitMQ yeniden teslimi) satır atlanır. Sahiplenme, varlık güncellemesi, kancalar ve `SaveChanges` tek DB transaction'ında çalışır (mevcut transaction varsa ona katılır, yoksa execution strategy içinde kendi transaction'ını açar).
+
+### 3.1 Commit/rollback kancası (`ICompensationCommitHook<TEntity>`)
+
+- Arayüz: `BiUM.Core/Compensation/ICompensationCommitHook.cs` — `OnCommittingAsync` / `OnRollingBackAsync`, parametre `IReadOnlyList<CompensationHookEntry<TEntity>>` (`Entity`, `OperationType`: Insert/Update/Delete; aynı varlığın birden çok snapshot'ı tek girişe indirilir, Insert > Delete > Update önceliği).
+- Kayıt: `services.AddCompensationCommitHook<TEntity, THook>()` (`Microsoft.Extensions.DependencyInjection`, `BiUM.Specialized/Extensions/CompensationCommitHookServiceCollectionExtensions.cs`); içeride `ICompensationCommitHookDispatcher` üzerinden `CompensationService`'e bağlanır.
+- Çağrı anı: commit'te sahiplenilen satırlar için varlıklar `CStatus = Committed` yapılmadan önce; rollback'te varlıklar eski hâline döndürülmeden önce (Delete snapshot'ları rollback kancasına gelmez). Kanca aynı transaction'da çalışır; kanca hata verirse sahiplenme dahil her şey geri alınır ve olay yeniden denendiğinde tekrar işlenir.
+- Kullanım: oturum içinde "beklemede" yazılan kayıtların toplam/aggregate etkisini (ör. hesap bakiyesi, mizan) yalnızca commit anında, fark (`+=`/`-=`) olarak uygulamak. Aggregate satırları (`Account` gibi) telafi kapsamına alınmamalı; aksi halde açık oturum boyunca aynı satıra yazan diğer oturumlar `compensation_session_conflict` alır.
 
 ## 4. Ana orkestrasyon API (`CompensatableApi`)
 
@@ -48,7 +55,8 @@ Yerel commit/rollback yalnızca **Pending** anlık görüntü satırlarında iş
 ## 6. İlgili kod konumları
 
 - Middleware politikaları: `RequestTransactionMiddlewarePolicies.cs`
-- Rollback sinyali: `ApiResponseTransactionRollbackFilter.cs` (`HttpContext.Items[RollbackRequestedKey]`)
+- Rollback sinyali: `ApiResponseTransactionRollbackFilter.cs` (`HttpContext.Items[RollbackRequestedKey]`; sınıf ve sabit public — ms kodu hata mesajı eklemeden `HttpContext.Items[ApiResponseTransactionRollbackFilter.RollbackRequestedKey] = true` ile rollback isteyebilir)
+- Kancalar: `ICompensationCommitHook.cs`, `CompensationCommitHookDispatcher.cs`, `CompensationCommitHookServiceCollectionExtensions.cs`
 - Olay yayını: `RabbitMQClient` içinde `CompensationSessionFinalizedEvent` fanout yolu
 
 ## 7. AI ajanları için

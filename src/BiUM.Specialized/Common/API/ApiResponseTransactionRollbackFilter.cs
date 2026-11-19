@@ -5,9 +5,9 @@ using System.Threading.Tasks;
 
 namespace BiUM.Specialized.Common.API;
 
-internal sealed class ApiResponseTransactionRollbackFilter : IAsyncResultFilter
+public sealed class ApiResponseTransactionRollbackFilter : IAsyncResultFilter
 {
-    internal const string RollbackRequestedKey = "BiUM.Transaction.RollbackRequested";
+    public const string RollbackRequestedKey = "BiUM.Transaction.RollbackRequested";
 
     public Task OnResultExecutionAsync(ResultExecutingContext context, ResultExecutionDelegate next)
     {

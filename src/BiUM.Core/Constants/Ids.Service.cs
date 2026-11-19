@@ -35,5 +35,45 @@ public partial class Ids
         {
             public static Guid Id = Guid.Parse("01a17258-2950-77cf-8455-69fb71db7769");
         }
+
+        public static class AccountingExecute
+        {
+            public static Guid Id = Guid.Parse("01a1f4d6-575a-7c00-b844-6082a7caba28");
+        }
+
+        public static class AccountingExecuteReverse
+        {
+            public static Guid Id = Guid.Parse("01a1f4f1-f318-77cf-8c3c-6ce2568e5bc7");
+        }
+
+        public static class AccountingGetFwEffectiveLedger
+        {
+            public static Guid Id = Guid.Parse("01a1f5e7-16e9-7705-8771-09941311f483");
+        }
+
+        public static class AccountsSaveAccountOperation
+        {
+            public static Guid Id = Guid.Parse("01a1f4d6-575e-7bda-828a-997b595fd488");
+        }
+
+        public static class AccountsReverseAccountOperation
+        {
+            public static Guid Id = Guid.Parse("01a1f5e7-16e0-7b69-8128-e8c388187c00");
+        }
+
+        public static class AccountsIsAccountingDocumentUsed
+        {
+            public static Guid Id = Guid.Parse("01a1f5e7-16e3-7c5e-9aee-c2b8fb717ce3");
+        }
+
+        public static class AccountsIsLedgerUsed
+        {
+            public static Guid Id = Guid.Parse("01a1f5e7-16e6-75d4-8cb7-23ff570ee047");
+        }
+
+        public static class DmsChangeRecordId
+        {
+            public static Guid Id = Guid.Parse("01a1f5e7-16dd-7e54-b4f9-28b5ef9b7bf9");
+        }
     }
 }

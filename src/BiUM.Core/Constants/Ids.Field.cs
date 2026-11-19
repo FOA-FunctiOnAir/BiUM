@@ -43,5 +43,10 @@ public partial class Ids
             public static readonly Guid ErrorCode = Guid.Parse("01a1f4d6-5754-7e1a-ac6e-9c0e2ef4c850");
             public static readonly Guid ErrorMessage = Guid.Parse("01a1f4d6-5757-717b-b8bf-6fe16cf573f8");
         }
+
+        public static class Dms
+        {
+            public static readonly Guid TemporaryRecordId = Guid.Parse("01a1f5e7-16da-7036-8a3f-8e7cb6af6beb");
+        }
     }
 }

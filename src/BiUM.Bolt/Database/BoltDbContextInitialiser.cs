@@ -1,4 +1,5 @@
 using BiUM.Bolt.Database.Entities;
+using BiUM.Core.Audit;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Common.Utils;
 using BiUM.Core.Database;
@@ -53,10 +54,12 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
 
     public virtual async Task EqualizeAsync(CancellationToken cancellationToken = default)
     {
-        if (!BoltOptions.Enable)
+        if (!BoltOptions.CanRead)
         {
             return;
         }
+
+        using var auditSuppression = AuditSuppressionScope.Begin();
 
         BoltStatus? boltStatus = null;
         BoltTransaction? lastTransaction = null;
@@ -117,6 +120,8 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
                     .ThenBy(t => t.SortOrder)
                     .ToList();
 
+                var trackedEntities = new Dictionary<(Type, Guid), IEntity>();
+
                 foreach (var transaction in groupTransactions)
                 {
                     transactionId = transaction.Id;
@@ -172,19 +177,39 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
                         boltEntities = OrderHierarchically(boltEntities, boltEntityClrType);
                     }
 
+                    var targetEntityMap = targetEntities.ToDictionary(t => t.Id);
+
                     if (transaction.Delete)
                     {
-                        var deleteEntities = boltEntities.Where(b => targetEntities.Any(t => t.Id == b.Id));
+                        foreach (var boltEntity in boltEntities.Where(b => targetEntityMap.ContainsKey(b.Id)))
+                        {
+                            ReplaceTracked(trackedEntities, boltEntityClrType, boltEntity);
 
-                        DbContext.RemoveRange(deleteEntities);
+                            DbContext.Remove(boltEntity);
+                        }
                     }
                     else
                     {
-                        var insertEntities = boltEntities.Where(b => targetEntities.All(t => t.Id != b.Id));
-                        var updateEntities = boltEntities.Where(b => targetEntities.Any(t => t.Id == b.Id));
+                        foreach (var boltEntity in boltEntities)
+                        {
+                            if (!targetEntityMap.TryGetValue(boltEntity.Id, out var targetEntity))
+                            {
+                                ReplaceTracked(trackedEntities, boltEntityClrType, boltEntity);
 
-                        DbContext.AddRange(insertEntities);
-                        DbContext.UpdateRange(updateEntities);
+                                DbContext.Add(boltEntity);
+
+                                continue;
+                            }
+
+                            if (BoltEntityComparer.AreEqual(DbContext, boltEntity, targetEntity))
+                            {
+                                continue;
+                            }
+
+                            ReplaceTracked(trackedEntities, boltEntityClrType, boltEntity);
+
+                            DbContext.Update(boltEntity);
+                        }
                     }
                 }
 
@@ -252,6 +277,18 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
                 await SaveChangesTransactionallyAsync(cancellationToken);
             }
         }
+    }
+
+    private void ReplaceTracked(Dictionary<(Type, Guid), IEntity> trackedEntities, Type clrType, IEntity entity)
+    {
+        var key = (clrType, entity.Id);
+
+        if (trackedEntities.TryGetValue(key, out var previous))
+        {
+            DbContext.Entry(previous).State = EntityState.Detached;
+        }
+
+        trackedEntities[key] = entity;
     }
 
     private async Task SaveChangesTransactionallyAsync(CancellationToken cancellationToken)

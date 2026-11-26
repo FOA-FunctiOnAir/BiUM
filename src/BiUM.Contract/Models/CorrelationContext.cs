@@ -33,6 +33,27 @@ public sealed partial class CorrelationContext
     public DateTime CreatedAt { get; } = DateTime.UtcNow;
     public UserContext? User { get; init; }
 
+    public CorrelationContext WithCorrelationId(Guid correlationId)
+    {
+        return new CorrelationContext
+        {
+            CorrelationId = correlationId,
+            CompensationSessionId = CompensationSessionId,
+            ConnectionId = ConnectionId,
+            TraceId = TraceId,
+            IpAddress = IpAddress,
+            ClientHost = ClientHost,
+            ApplicationId = ApplicationId,
+            TenantId = TenantId,
+            TenantName = TenantName,
+            LanguageId = LanguageId,
+            TimeZoneId = TimeZoneId,
+            ResourceId = ResourceId,
+            ClientId = ClientId,
+            User = User
+        };
+    }
+
     public CorrelationContext WithCompensationSessionId(Guid compensationSessionId)
     {
         return new CorrelationContext

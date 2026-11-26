@@ -31,7 +31,7 @@ public static class Extensions
         where TDbContext : DbContext
         where TEntity : IEntity
     {
-        if (boltOptions is null || !boltOptions.Enable || boltOptions.Branch != "Development")
+        if (boltOptions is null || !boltOptions.CanWrite)
         {
             return false;
         }
@@ -46,7 +46,12 @@ public static class Extensions
             return false;
         }
 
-        var existEntity = await linqQuery.AsNoTracking().Where(x => x.Id == entity.Id).ToListAsync(cancellationToken);
+        var existEntity = await linqQuery.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == entity.Id).ToListAsync(cancellationToken);
+
+        if (existEntity.Count != 0 && BoltEntityComparer.AreEqual(dbContext, entity, existEntity[0]))
+        {
+            return false;
+        }
 
         _ = existEntity.Count != 0 ? dbContext.Update(entity) : dbContext.Add(entity);
 
@@ -75,7 +80,7 @@ public static class Extensions
         where TDbContext : DbContext
         where TEntity : IEntity
     {
-        if (boltOptions is null || !boltOptions.Enable || boltOptions.Branch != "Development")
+        if (boltOptions is null || !boltOptions.CanWrite)
         {
             return false;
         }
@@ -90,31 +95,43 @@ public static class Extensions
             return false;
         }
 
-        var existEntities = await linqQuery.AsNoTracking().Where(x => entities.Select(e => e.Id).Contains(x.Id)).ToListAsync(cancellationToken);
+        var entityIds = entities.Select(e => e.Id).Distinct().ToList();
 
-        var insertEntities = entities.Where(x => !existEntities.Select(x => x.Id).Contains(x.Id));
-        var updateEntities = entities.Where(x => existEntities.Select(x => x.Id).Contains(x.Id));
+        var existEntities = await linqQuery.IgnoreQueryFilters().AsNoTracking().Where(x => entityIds.Contains(x.Id)).ToListAsync(cancellationToken);
+        var existEntityMap = existEntities.ToDictionary(x => x.Id);
 
-        if (insertEntities.Any())
+        var changedIds = new List<Guid>();
+
+        foreach (var entity in entities.DistinctBy(e => e.Id))
         {
-            foreach (var entity in insertEntities)
+            if (!existEntityMap.TryGetValue(entity.Id, out var existEntity))
             {
                 _ = dbContext.Add(entity);
+
+                changedIds.Add(entity.Id);
+
+                continue;
             }
+
+            if (BoltEntityComparer.AreEqual(dbContext, entity, existEntity))
+            {
+                continue;
+            }
+
+            _ = dbContext.Update(entity);
+
+            changedIds.Add(entity.Id);
         }
 
-        if (updateEntities.Any())
+        if (changedIds.Count == 0)
         {
-            foreach (var entity in updateEntities)
-            {
-                _ = dbContext.Update(entity);
-            }
+            return false;
         }
 
         var boltTransaction = new BoltTransaction
         {
             TableName = name,
-            Ids = string.Join(";", entities.Select(e => e.Id.ToString()).Distinct()),
+            Ids = string.Join(";", changedIds),
             Delete = false,
             SortOrder = order
         };
@@ -136,7 +153,7 @@ public static class Extensions
         where TDbContext : DbContext
         where TEntity : IEntity
     {
-        if (boltOptions is null || !boltOptions.Enable || boltOptions.Branch != "Development")
+        if (boltOptions is null || !boltOptions.CanWrite)
         {
             return false;
         }
@@ -187,7 +204,7 @@ public static class Extensions
         CancellationToken cancellationToken)
         where TDbContext : DbContext
     {
-        if (boltOptions is null || !boltOptions.Enable || boltOptions.Branch != "Development")
+        if (boltOptions is null || !boltOptions.CanWrite)
         {
             return false;
         }
@@ -241,7 +258,7 @@ public static class Extensions
         where TDbContext : DbContext
         where TEntity : IEntity
     {
-        if (boltOptions is null || !boltOptions.Enable || boltOptions.Branch != "Development")
+        if (boltOptions is null || !boltOptions.CanWrite)
         {
             return false;
         }
@@ -297,7 +314,7 @@ public static class Extensions
         CancellationToken cancellationToken)
         where TDbContext : DbContext
     {
-        if (boltOptions is null || !boltOptions.Enable || boltOptions.Branch != "Development")
+        if (boltOptions is null || !boltOptions.CanWrite)
         {
             return false;
         }

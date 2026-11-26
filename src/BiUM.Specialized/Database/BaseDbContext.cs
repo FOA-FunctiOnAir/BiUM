@@ -211,8 +211,10 @@ public class BaseDbContext : DbContext, IDbContext
         {
             optionsBuilder.AddInterceptors(_boltEntitySaveChangesInterceptor);
         }
-
-        optionsBuilder.AddInterceptors(_lazyTransactionBeginInterceptor);
+        else
+        {
+            optionsBuilder.AddInterceptors(_lazyTransactionBeginInterceptor);
+        }
 
         base.OnConfiguring(optionsBuilder);
     }

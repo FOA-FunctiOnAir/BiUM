@@ -455,6 +455,11 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
             return;
         }
 
+        if (AuditSuppressionScope.IsSuppressed)
+        {
+            return;
+        }
+
         var correlationContext = _correlationContextProvider.Get() ?? CorrelationContext.Empty;
         var userId = correlationContext.User?.Id;
         var clientId = correlationContext.ClientId;

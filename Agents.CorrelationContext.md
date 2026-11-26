@@ -8,6 +8,7 @@ Bu belge, **`CorrelationContext`** modelinin alanları, HTTP ve mesajlaşma üze
 - Önemli alanlar: `CorrelationId` (zorunlu), `CompensationSessionId`, `ConnectionId`, `TraceId`, `IpAddress`, `ClientHost`, **`ApplicationId` (`Guid`, eksik bağlamda `Guid.Empty`)**, `TenantId`, `TenantName`, **`LanguageId` (`Guid`, platform varsayılanı `CorrelationContext.DefaultLanguageId` — `BiUM.Core` içindeki `Ids.Language.Turkish.Id` ile aynı değer)**, `ResourceId`, `User` (`UserContext`), `CreatedAt`.
 - **`CorrelationContext.Empty`**: `CorrelationId` ve `ApplicationId` `Guid.Empty`, `LanguageId` = `DefaultLanguageId` (Türkçe); `SpecializedBase` istek bağlamı yoksa bunu kullanır.
 - **`WithCompensationSessionId(Guid)`**: değişmez kopya üretir; telafi filtresi bunu kullanır.
+- **`WithCorrelationId(Guid)`**: aynı bağlamın yeni `CorrelationId` ile kopyası; yalnız arka plan işlerinde (ör. Bolt toplu gönderiminde her kök kayıt ayrı correlation alır) kullanılır.
 - **Uyumluluk**: `ApplicationId` / `LanguageId` alanları `Guid?` iken üretilmiş **eski** `x-correlation-context` (MemoryPack) blob’ları yeni sürümle **deserialize edilemez**; tüm üreticilerin yeni pakete geçmesi gerekir.
 
 ## 2. HTTP header

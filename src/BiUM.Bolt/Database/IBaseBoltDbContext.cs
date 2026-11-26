@@ -21,6 +21,16 @@ public interface IBaseBoltDbContext : IDbContext
 
     Task<bool> DeleteOrTombstone<TEntity>(int order, string name, IList<TEntity> entities, CancellationToken cancellationToken) where TEntity : IEntity
         => Delete(order, name, entities, cancellationToken);
+
+    async Task FlushAsync(CancellationToken cancellationToken)
+    {
+        await SaveChangesAsync(cancellationToken);
+
+        if (this is DbContext dbContext)
+        {
+            dbContext.ChangeTracker.Clear();
+        }
+    }
 }
 
 public interface IBaseBoltDomainDbContext : IDbContext

@@ -19,6 +19,8 @@ public static class Extensions
     // M-4 + M-5: shared PropertyInfo cache for DbContext DbSet lookups by name.
     internal static readonly ConcurrentDictionary<(Type, string), PropertyInfo?> BoltExtensionsPropertyCache = new();
 
+    public const int ExistingRowsQueryChunkSize = 1000;
+
     public static async Task<bool> AddOrUpdate<TDbContext, TEntity>(
         this IBaseBoltDbContext boltDomainDbContext,
         TDbContext dbContext,
@@ -95,32 +97,32 @@ public static class Extensions
             return false;
         }
 
-        var entityIds = entities.Select(e => e.Id).Distinct().ToList();
-
-        var existEntities = await linqQuery.IgnoreQueryFilters().AsNoTracking().Where(x => entityIds.Contains(x.Id)).ToListAsync(cancellationToken);
-        var existEntityMap = existEntities.ToDictionary(x => x.Id);
-
         var changedIds = new List<Guid>();
 
-        foreach (var entity in entities.DistinctBy(e => e.Id))
+        foreach (var chunk in entities.DistinctBy(e => e.Id).Chunk(ExistingRowsQueryChunkSize))
         {
-            if (!existEntityMap.TryGetValue(entity.Id, out var existEntity))
+            var existEntityMap = await LoadExistingAsync(linqQuery, [.. chunk.Select(e => e.Id)], cancellationToken);
+
+            foreach (var entity in chunk)
             {
-                _ = dbContext.Add(entity);
+                if (!existEntityMap.TryGetValue(entity.Id, out var existEntity))
+                {
+                    _ = dbContext.Add(entity);
+
+                    changedIds.Add(entity.Id);
+
+                    continue;
+                }
+
+                if (BoltEntityComparer.AreEqual(dbContext, entity, existEntity))
+                {
+                    continue;
+                }
+
+                _ = dbContext.Update(entity);
 
                 changedIds.Add(entity.Id);
-
-                continue;
             }
-
-            if (BoltEntityComparer.AreEqual(dbContext, entity, existEntity))
-            {
-                continue;
-            }
-
-            _ = dbContext.Update(entity);
-
-            changedIds.Add(entity.Id);
         }
 
         if (changedIds.Count == 0)
@@ -273,43 +275,45 @@ public static class Extensions
             return false;
         }
 
-        var existEntities = await linqQuery.IgnoreQueryFilters().AsNoTracking().Where(x => distinctIds.Contains(x.Id)).ToListAsync(cancellationToken);
-        var existEntityMap = existEntities.ToDictionary(x => x.Id);
-
         var changedIds = new List<Guid>();
 
-        foreach (var id in distinctIds)
+        foreach (var chunk in distinctIds.Chunk(ExistingRowsQueryChunkSize))
         {
-            if (existEntityMap.TryGetValue(id, out var existEntity))
+            var existEntityMap = await LoadExistingAsync(linqQuery, chunk, cancellationToken);
+
+            foreach (var id in chunk)
             {
-                if (existEntity is IBaseEntity existBaseEntity)
+                if (existEntityMap.TryGetValue(id, out var existEntity))
                 {
-                    if (existBaseEntity.Deleted)
+                    if (existEntity is IBaseEntity existBaseEntity)
                     {
-                        continue;
+                        if (existBaseEntity.Deleted)
+                        {
+                            continue;
+                        }
+
+                        existBaseEntity.Deleted = true;
+
+                        _ = dbContext.Update(existBaseEntity);
+                    }
+                    else
+                    {
+                        _ = dbContext.Remove(existEntity);
                     }
 
-                    existBaseEntity.Deleted = true;
+                    changedIds.Add(id);
 
-                    _ = dbContext.Update(existBaseEntity);
+                    continue;
                 }
-                else
+
+                if (tombstones is not null && tombstones.TryGetValue(id, out var tombstone) && tombstone is IBaseEntity tombstoneBaseEntity)
                 {
-                    _ = dbContext.Remove(existEntity);
+                    tombstoneBaseEntity.Deleted = true;
+
+                    _ = dbContext.Add(tombstoneBaseEntity);
+
+                    changedIds.Add(id);
                 }
-
-                changedIds.Add(id);
-
-                continue;
-            }
-
-            if (tombstones is not null && tombstones.TryGetValue(id, out var tombstone) && tombstone is IBaseEntity tombstoneBaseEntity)
-            {
-                tombstoneBaseEntity.Deleted = true;
-
-                _ = dbContext.Add(tombstoneBaseEntity);
-
-                changedIds.Add(id);
             }
         }
 
@@ -329,5 +333,12 @@ public static class Extensions
         _ = dbContext.Add(boltTransaction);
 
         return true;
+    }
+
+    private static async Task<Dictionary<Guid, IEntity>> LoadExistingAsync(IQueryable<IEntity> linqQuery, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+    {
+        var existEntities = await linqQuery.IgnoreQueryFilters().AsNoTracking().Where(x => ids.Contains(x.Id)).ToListAsync(cancellationToken);
+
+        return existEntities.ToDictionary(x => x.Id);
     }
 }

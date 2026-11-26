@@ -50,7 +50,14 @@ Bolt carries **System tenant definitions** (parameters, screens, services, BiUM 
 - Runs inside `AuditSuppressionScope` (`BiUM.Core.Audit`): `EntitySaveChangesInterceptor` publishes no `AuditLogEvent` for Bolt-applied changes. Entity Created/Updated/Deleted events are still published (consumers rely on them). The ms AutoMapper profile must include the Domain assembly so entity events can be mapped.
 - On error a new active `__BOLT_STATUS` row stores the last successful transaction and the error; the next start resumes from there.
 
-## 5. Schema
+## 5. Large roots
+
+- **Chunked compare (writer)**: `AddOrUpdate` (list) and `Delete*` process ids in chunks of `Extensions.ExistingRowsQueryChunkSize` (1000): load that chunk's Bolt rows, compare, stage, drop. Only one chunk of Bolt rows is in memory; one transaction row per call lists all changed ids.
+- **Chunked save (writer)**: `IBaseBoltDbContext.FlushAsync()` (default implementation: `SaveChangesAsync` + `ChangeTracker.Clear()`) lets a ms push a large root in parts. Each part writes its own data and transaction rows under the same `CorrelationId`, so readers still see one group. Parents must be flushed before their children (FK order across saves). A failure mid-root leaves a partial group in Bolt that readers apply; the next push completes it (already written rows are skipped as same data). Example: Parameters `UpdateBoltCountry` flushes country/states/cities/calendars first, then reads city translations from dev 100 cities at a time and flushes each part.
+- **Chunked apply (reader)**: `EqualizeAsync` loads Bolt and local rows per 1000 ids and saves the group every 1000 staged rows (`ChangeTracker.Clear()` in between). Entities with `ParentId` are loaded and ordered as one chunk and not flushed mid-transaction. On error the status keeps the last fully applied group; the next run replays the group and skips rows already applied.
+- The Bolt DbContext uses a 180 s command timeout (`BoltCommandTimeoutSeconds`). Ms push code should avoid `NOT IN (large list)` on Bolt: load Bolt ids by parent and diff in memory.
+
+## 6. Schema
 
 - Bolt DB name = `BoltOptions.BoltDatabaseName` (`DatabaseName`, else main DB name) on the Bolt server (`BoltOptions:ConnectionString` with `{0}`).
 - With migrations (`add-migration.ps1` creates `<Domain>.Migrations.Postgres.Bolt` / `.Mssql.Bolt` when `AddBolt<BoltDbContext` is present) only the writer migrates the Bolt DB. An existing Bolt DB created by `EnsureCreated` must be dropped before the first migration-based start.

@@ -138,6 +138,7 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
                     .ToList();
 
                 var trackedEntities = new Dictionary<(Type, Guid), IEntity>();
+                var stagedCount = 0;
 
                 foreach (var transaction in groupTransactions)
                 {
@@ -155,82 +156,85 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
                     }
 
                     var boltContextDbSetProp = Extensions.BoltExtensionsPropertyCache.GetOrAdd((BoltDbContext.GetType(), transaction.TableName), static key => key.Item1.GetProperty(key.Item2));
+                    var contextDbSetProp = Extensions.BoltExtensionsPropertyCache.GetOrAdd((DbContext.GetType(), transaction.TableName), static key => key.Item1.GetProperty(key.Item2));
 
-                    if (boltContextDbSetProp is null)
+                    if (boltContextDbSetProp is null || contextDbSetProp is null)
                     {
                         continue;
                     }
 
                     var boltEntityClrType = boltContextDbSetProp.PropertyType.GetGenericArguments()[0];
-
-                    var boltQuery = GetQueryableIgnoringFilters(BoltDbContext, boltEntityClrType);
-
-                    var boltEntities = await boltQuery
-                        .Cast<IEntity>()
-                        .Where(x => uniqueIds.AsEnumerable().Contains(x.Id))
-                        .ToListAsync(cancellationToken);
-
-                    var contextDbSetProp = Extensions.BoltExtensionsPropertyCache.GetOrAdd((DbContext.GetType(), transaction.TableName), static key => key.Item1.GetProperty(key.Item2));
-
-                    if (contextDbSetProp is null)
-                    {
-                        continue;
-                    }
-
                     var targetEntityClrType = contextDbSetProp.PropertyType.GetGenericArguments()[0];
-
-                    var targetQuery = GetQueryableIgnoringFilters(DbContext, targetEntityClrType);
-
-                    var targetEntities = await targetQuery
-                        .Cast<IEntity>()
-                        .Where(x => uniqueIds.AsEnumerable().Contains(x.Id))
-                        .ToListAsync(cancellationToken);
 
                     var entityType = BoltDbContext.Model.FindEntityType(boltEntityClrType);
                     var hasParentId = entityType?.FindProperty("ParentId") is not null;
 
-                    if (hasParentId)
-                    {
-                        boltEntities = OrderHierarchically(boltEntities, boltEntityClrType);
-                    }
+                    IEnumerable<Guid[]> idChunks = hasParentId ? [uniqueIds] : uniqueIds.Chunk(Extensions.ExistingRowsQueryChunkSize);
 
-                    var targetEntityMap = targetEntities.ToDictionary(t => t.Id);
-
-                    if (transaction.Delete)
+                    foreach (var idChunk in idChunks)
                     {
-                        foreach (var targetEntity in targetEntities)
+                        var targetEntities = await LoadByIdsAsync(GetQueryableIgnoringFilters(DbContext, targetEntityClrType).Cast<IEntity>(), idChunk, cancellationToken);
+
+                        if (transaction.Delete)
                         {
-                            if (targetEntity is IBaseEntity { Deleted: true })
+                            foreach (var targetEntity in targetEntities)
                             {
-                                continue;
+                                if (targetEntity is IBaseEntity { Deleted: true })
+                                {
+                                    continue;
+                                }
+
+                                ReplaceTracked(trackedEntities, targetEntityClrType, targetEntity);
+
+                                DbContext.Remove(targetEntity);
+
+                                stagedCount++;
+                            }
+                        }
+                        else
+                        {
+                            var boltEntities = await LoadByIdsAsync(GetQueryableIgnoringFilters(BoltDbContext, boltEntityClrType).Cast<IEntity>(), idChunk, cancellationToken);
+
+                            if (hasParentId)
+                            {
+                                boltEntities = OrderHierarchically(boltEntities, boltEntityClrType);
                             }
 
-                            ReplaceTracked(trackedEntities, targetEntityClrType, targetEntity);
+                            var targetEntityMap = targetEntities.ToDictionary(t => t.Id);
 
-                            DbContext.Remove(targetEntity);
-                        }
-                    }
-                    else
-                    {
-                        foreach (var boltEntity in boltEntities)
-                        {
-                            if (!targetEntityMap.TryGetValue(boltEntity.Id, out var targetEntity))
+                            foreach (var boltEntity in boltEntities)
                             {
+                                if (!targetEntityMap.TryGetValue(boltEntity.Id, out var targetEntity))
+                                {
+                                    ReplaceTracked(trackedEntities, boltEntityClrType, boltEntity);
+
+                                    DbContext.Add(boltEntity);
+
+                                    stagedCount++;
+
+                                    continue;
+                                }
+
+                                if (BoltEntityComparer.AreEqual(DbContext, boltEntity, targetEntity))
+                                {
+                                    continue;
+                                }
+
                                 ReplaceTracked(trackedEntities, boltEntityClrType, boltEntity);
 
-                                DbContext.Add(boltEntity);
+                                DbContext.Update(boltEntity);
 
-                                continue;
+                                stagedCount++;
                             }
+                        }
 
-                            if (BoltEntityComparer.AreEqual(DbContext, boltEntity, targetEntity))
-                            {
-                                continue;
-                            }
+                        if (!hasParentId && stagedCount >= Extensions.ExistingRowsQueryChunkSize)
+                        {
+                            await SaveChangesTransactionallyAsync(cancellationToken);
 
-                            ReplaceTracked(trackedEntities, boltEntityClrType, boltEntity);
-
-                            DbContext.Update(boltEntity);
+                            DbContext.ChangeTracker.Clear();
+                            trackedEntities.Clear();
+                            stagedCount = 0;
                         }
                     }
                 }
@@ -325,6 +329,18 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
         {
             _ = await DbContext.SaveChangesAsync(cancellationToken);
         }
+    }
+
+    private static async Task<List<IEntity>> LoadByIdsAsync(IQueryable<IEntity> query, Guid[] ids, CancellationToken cancellationToken)
+    {
+        var result = new List<IEntity>(ids.Length);
+
+        foreach (var chunk in ids.Chunk(Extensions.ExistingRowsQueryChunkSize))
+        {
+            result.AddRange(await query.Where(x => chunk.Contains(x.Id)).ToListAsync(cancellationToken));
+        }
+
+        return result;
     }
 
     private static IQueryable GetQueryableIgnoringFilters(DbContext context, Type entityClrType)

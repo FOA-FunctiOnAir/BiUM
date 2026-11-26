@@ -40,6 +40,8 @@ public static partial class BoltDatabaseExtensions
                             _ = npgsqlOptions.MigrationsAssembly(boltMigrationsAssembly);
                         }
 
+                        _ = npgsqlOptions.CommandTimeout(BoltCommandTimeoutSeconds);
+
                         npgsqlOptions.EnableRetryOnFailure(
                             maxRetryCount: 5,
                             maxRetryDelay: TimeSpan.FromSeconds(10),
@@ -60,6 +62,8 @@ public static partial class BoltDatabaseExtensions
                             _ = sql.MigrationsAssembly(boltMigrationsAssembly);
                         }
 
+                        _ = sql.CommandTimeout(BoltCommandTimeoutSeconds);
+
                         _ = sql.EnableRetryOnFailure(
                             maxRetryCount: 5,
                             maxRetryDelay: TimeSpan.FromSeconds(10),
@@ -67,6 +71,8 @@ public static partial class BoltDatabaseExtensions
                     }));
         }
     }
+
+    public const int BoltCommandTimeoutSeconds = 180;
 
     internal static string? TryGetMainDatabaseName(IConfiguration configuration)
     {

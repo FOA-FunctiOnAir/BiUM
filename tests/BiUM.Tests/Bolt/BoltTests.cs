@@ -182,6 +182,29 @@ public sealed class BoltTests
     }
 
     [Fact]
+    public async Task AddOrUpdate_ShouldCompareMoreRowsThanOneChunk()
+    {
+        using var context = CreateContext();
+
+        var entities = Enumerable.Range(0, BoltExtensions.ExistingRowsQueryChunkSize * 2 + 5)
+            .Select(i => new BoltTestEntity { Id = Guid.NewGuid(), Name = $"Name {i}" })
+            .ToList();
+
+        (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltTestEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Entities), entities, CancellationToken.None)).Should().BeTrue();
+
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var same = entities.Select(e => new BoltTestEntity { Id = e.Id, Name = e.Name }).ToList();
+
+        (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltTestEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Entities), same, CancellationToken.None)).Should().BeFalse();
+
+        same[^1].Name = "Changed";
+
+        (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltTestEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Entities), same, CancellationToken.None)).Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Delete_ShouldDoNothingWhenNotWriter()
     {
         using var context = CreateContext();

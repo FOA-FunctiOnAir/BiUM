@@ -442,8 +442,8 @@ public class RedisClient : IRedisClient
             throw new ArgumentNullException(nameof(key), "Key cannot be null or empty.");
         }
 
-        var redisValue = value.ToRedisValue();
-        var expectedValue = expected.ToRedisValue();
+        RedisValue redisValue = JsonSerializer.Serialize(value);
+        RedisValue expectedValue = JsonSerializer.Serialize(expected);
         RedisValue expires = expiresIn.HasValue ? (long)expiresIn.Value.TotalMilliseconds : string.Empty;
 
         var redisResult = await _database.ScriptEvaluateAsync(RedisScripts.ReplaceIfEqualScript, [(RedisKey)key], [redisValue, expectedValue, expires]);

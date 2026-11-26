@@ -52,6 +52,7 @@ Profilde **`Enable: false`** ise:
 ## 5. Dağıtık kilit ve Bolt iş durumu
 
 - `IRedisClient` kayıtlıysa `IDistributedLock` Redis kilidini kullanır (`AddIfNotExistsAsync` / `ReplaceIfEqualsAsync` / `RemoveIfEqualsAsync`, anahtar `bium:lock:{environment}:{domain}:{name}`): [Agents.DistributedLock.md](Agents.DistributedLock.md).
+- `AddAsync` / `AddIfNotExistsAsync` / `ReplaceIfEqualsAsync` / `RemoveIfEqualsAsync` değerleri JSON (`JsonSerializer.Serialize`) olarak yazar ve karşılaştırır; koşullu işlemlerde değer ile beklenen değer aynı biçimde serileşir (string `"token"` olarak saklanır).
 - Bolt toplu gönderim ilerlemesi `bium:bolt-push:{environment}:{domain}:{jobId}` anahtarında tutulur ([Agents.Bolt.md](Agents.Bolt.md) §3).
 
 ## 6. AI ajanları için

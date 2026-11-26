@@ -2,11 +2,14 @@ using BiUM.Core.Caching.Redis;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Constants;
 using BiUM.Core.Locking;
+using BiUM.Infrastructure.Common.Services;
+using BiUM.Infrastructure.Services.Caching.Redis;
 using BiUM.Infrastructure.Services.Locking;
 using BiUM.Specialized.Services.Locking;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using StackExchange.Redis;
 using System.Collections.Concurrent;
 using Xunit;
 
@@ -126,6 +129,57 @@ public sealed class DistributedLockTests
 
         await act.Should().ThrowAsync<InvalidOperationException>();
         attempts.Should().Be(RedisDistributedLock.ConnectAttempts);
+    }
+
+    [Fact]
+    public async Task RedisLock_WithRedisClient_ShouldRenewAndRelease()
+    {
+        var store = new ConcurrentDictionary<string, string>();
+        var database = new Mock<IDatabase>();
+
+        database
+            .Setup(d => d.StringSetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), It.IsAny<TimeSpan?>(), It.IsAny<When>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync((RedisKey key, RedisValue value, TimeSpan? _, When when, CommandFlags _) =>
+            {
+                if (when == When.NotExists)
+                {
+                    return store.TryAdd(key.ToString(), value.ToString());
+                }
+
+                store[key.ToString()] = value.ToString();
+
+                return true;
+            });
+
+        database
+            .Setup(d => d.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync((string script, RedisKey[] keys, RedisValue[] values, CommandFlags _) =>
+            {
+                var key = keys[0].ToString();
+
+                if (script == RedisScripts.ReplaceIfEqualScript)
+                {
+                    return RedisResult.Create(store.TryUpdate(key, values[0].ToString(), values[1].ToString()) || (store.TryGetValue(key, out var current) && current == values[0].ToString() && values[0] == values[1]) ? 1 : 0);
+                }
+
+                return RedisResult.Create(store.TryRemove(new KeyValuePair<string, string>(key, values[0].ToString())) ? 1 : 0);
+            });
+
+        var redisClient = new RedisClient(database.Object, new RedisOptions { Enable = true }, "Default", Mock.Of<IDateTimeService>(), NullLogger<RedisClient>.Instance);
+        var distributedLock = CreateRedisLock(redisClient);
+
+        var handle = await distributedLock.TryAcquireAsync("bolt-bulk-push");
+
+        handle.Should().NotBeNull();
+
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+
+        handle!.LockLost.IsCancellationRequested.Should().BeFalse();
+        database.Verify(d => d.ScriptEvaluateAsync(RedisScripts.ReplaceIfEqualScript, It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()), Times.AtLeastOnce);
+
+        await handle.DisposeAsync();
+
+        store.Should().BeEmpty();
     }
 
     [Fact]

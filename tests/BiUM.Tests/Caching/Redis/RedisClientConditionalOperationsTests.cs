@@ -125,8 +125,8 @@ public sealed class RedisClientConditionalOperationsTests
 
         replaced.Should().BeTrue();
         values.Should().HaveCount(3);
-        values![0].ToString().Should().Be("new");
-        values[1].ToString().Should().Be("old");
+        values![0].ToString().Should().Be(JsonSerializer.Serialize("new"));
+        values[1].ToString().Should().Be(JsonSerializer.Serialize("old"));
         values[2].ToString().Should().Be("2000");
         _database.Verify(d => d.ScriptEvaluateAsync(RedisScripts.ReplaceIfEqualScript, It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()), Times.Once);
     }

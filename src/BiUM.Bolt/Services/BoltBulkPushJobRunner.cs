@@ -1,51 +1,70 @@
 using BiUM.Contract.Models;
 using BiUM.Core.Authorization;
+using BiUM.Core.Locking;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace BiUM.Bolt.Services;
 
-public sealed class BoltBulkPushJobRunner
+public sealed class BoltBulkPushJobRunner : IDisposable
 {
     public const string StatusRunning = "Running";
     public const string StatusCompleted = "Completed";
     public const string StatusCompletedWithErrors = "CompletedWithErrors";
     public const string StatusFailed = "Failed";
+    public const string LockName = "bolt-bulk-push";
 
     private const int MaxErrors = 100;
 
+    private static readonly TimeSpan ProgressSaveInterval = TimeSpan.FromSeconds(1);
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IHostApplicationLifetime _applicationLifetime;
+    private readonly IDistributedLock? _distributedLock;
+    private readonly BoltBulkPushJobStore _jobStore;
     private readonly ILogger<BoltBulkPushJobRunner> _logger;
-    private readonly ConcurrentDictionary<Guid, JobState> _jobs = new();
-    private readonly Lock _startLock = new();
-
-    private JobState? _runningJob;
+    private readonly SemaphoreSlim _startGate = new(1, 1);
 
     public BoltBulkPushJobRunner(
         IServiceScopeFactory scopeFactory,
         IHostApplicationLifetime applicationLifetime,
-        ILogger<BoltBulkPushJobRunner> logger)
+        BoltBulkPushJobStore jobStore,
+        ILogger<BoltBulkPushJobRunner> logger,
+        IDistributedLock? distributedLock = null)
     {
         _scopeFactory = scopeFactory;
         _applicationLifetime = applicationLifetime;
+        _jobStore = jobStore;
         _logger = logger;
+        _distributedLock = distributedLock;
     }
 
-    public BoltBulkPushJobDto Start(CorrelationContext correlationContext)
+    public async Task<BoltBulkPushJobDto?> StartAsync(CorrelationContext correlationContext, CancellationToken cancellationToken)
     {
-        lock (_startLock)
+        await _startGate.WaitAsync(cancellationToken);
+
+        try
         {
-            if (_runningJob is not null && _runningJob.Status == StatusRunning)
+            IDistributedLockHandle? lockHandle = null;
+
+            if (_distributedLock is not null)
             {
-                return _runningJob.ToDto();
+                lockHandle = await _distributedLock.TryAcquireAsync(LockName, cancellationToken);
+
+                if (lockHandle is null)
+                {
+                    var current = await _jobStore.GetCurrentAsync();
+
+                    return current is { Status: StatusRunning } ? current : null;
+                }
             }
 
             var job = new JobState
@@ -55,22 +74,39 @@ public sealed class BoltBulkPushJobRunner
                 Status = StatusRunning
             };
 
-            _jobs[job.Id] = job;
-            _runningJob = job;
+            await _jobStore.SaveAsync(job.ToDto(), current: true);
 
-            _ = Task.Run(() => RunAsync(job, correlationContext, _applicationLifetime.ApplicationStopping));
+            _ = Task.Run(() => RunAsync(job, correlationContext, lockHandle));
 
             return job.ToDto();
         }
+        finally
+        {
+            _startGate.Release();
+        }
     }
 
-    public BoltBulkPushJobDto? Get(Guid jobId)
+    public void Dispose()
     {
-        return _jobs.TryGetValue(jobId, out var job) ? job.ToDto() : null;
+        _startGate.Dispose();
     }
 
-    private async Task RunAsync(JobState job, CorrelationContext correlationContext, CancellationToken cancellationToken)
+    public Task<BoltBulkPushJobDto?> GetAsync(Guid jobId)
     {
+        return _jobStore.GetAsync(jobId);
+    }
+
+    private async Task RunAsync(JobState job, CorrelationContext correlationContext, IDistributedLockHandle? lockHandle)
+    {
+        await using var ownedLockHandle = lockHandle;
+
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            _applicationLifetime.ApplicationStopping,
+            lockHandle?.LockLost ?? CancellationToken.None);
+
+        var cancellationToken = cancellation.Token;
+        var lastSaved = Stopwatch.GetTimestamp();
+
         try
         {
             var plan = new List<(string Name, IReadOnlyList<Guid> Ids)>();
@@ -91,6 +127,8 @@ public sealed class BoltBulkPushJobRunner
 
             job.Total = plan.Sum(p => p.Ids.Count);
 
+            await _jobStore.SaveAsync(job.ToDto(), current: false);
+
             foreach (var (name, ids) in plan)
             {
                 job.CurrentSource = name;
@@ -106,6 +144,13 @@ public sealed class BoltBulkPushJobRunner
                     var source = scope.ServiceProvider.GetServices<IBoltPushSource>().First(s => s.Name == name);
 
                     await PushOneAsync(job, source, id, cancellationToken);
+
+                    if (Stopwatch.GetElapsedTime(lastSaved) >= ProgressSaveInterval)
+                    {
+                        await _jobStore.SaveAsync(job.ToDto(), current: false);
+
+                        lastSaved = Stopwatch.GetTimestamp();
+                    }
                 }
             }
 
@@ -122,6 +167,8 @@ public sealed class BoltBulkPushJobRunner
         finally
         {
             job.FinishedAt = DateTime.UtcNow;
+
+            await _jobStore.SaveAsync(job.ToDto(), current: false);
         }
     }
 

@@ -1,5 +1,6 @@
 using BiUM.Bolt.Database;
 using BiUM.Core.Common.Configs;
+using BiUM.Core.Locking;
 using Microsoft.Extensions.Options;
 using System;
 using System.Threading.Tasks;
@@ -19,8 +20,14 @@ public static partial class ConfigureApp
 
         var initialiser = serviceProvider.GetRequiredService<IBoltDbContextInitialiser>();
 
-        await initialiser.InitialiseAsync();
+        await serviceProvider.GetService<IDistributedLock>().RunExclusiveAsync(
+            StartupLocks.Bolt,
+            StartupLocks.Timeout,
+            async () =>
+            {
+                await initialiser.InitialiseAsync();
 
-        await initialiser.SeedAsync();
+                await initialiser.SeedAsync();
+            });
     }
 }

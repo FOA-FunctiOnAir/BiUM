@@ -3,6 +3,7 @@ using BiUM.Core.Common.Configs;
 using BiUM.Core.Compensation;
 using BiUM.Core.Database;
 using BiUM.Core.HttpClients;
+using BiUM.Core.Locking;
 using BiUM.Core.PlatformIntegration;
 using BiUM.Core.Serialization;
 using BiUM.Infrastructure.Services.HttpClients;
@@ -19,11 +20,13 @@ using BiUM.Specialized.Services.Compensation;
 using BiUM.Specialized.Services.Crud;
 using BiUM.Specialized.Services.DynamicApi;
 using BiUM.Specialized.Services.DynamicExporter;
+using BiUM.Specialized.Services.Locking;
 using BiUM.Specialized.Services.PlatformIntegration;
 using BiUM.Specialized.Services.ServiceCatalog;
 using FluentValidation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using OpenTelemetry.Trace;
 using System;
@@ -93,6 +96,7 @@ public static partial class ApplicationExtensions
         builder.Services.AddScoped<IHttpClientsService, HttpClientService>();
         builder.Services.AddTransient<ITranslationService, TranslationService>();
         builder.Services.AddScoped<IServiceCatalogService, ServiceCatalogService>();
+        builder.Services.TryAddSingleton<IDistributedLock>(DistributedLockFactory.Create);
 
         return builder;
     }

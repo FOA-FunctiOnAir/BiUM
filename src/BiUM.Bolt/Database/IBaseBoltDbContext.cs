@@ -18,6 +18,9 @@ public interface IBaseBoltDbContext : IDbContext
     Task<bool> Delete(int order, string name, Guid id, CancellationToken cancellationToken);
     Task<bool> Delete<TEntity>(int order, string name, IList<TEntity> entities, CancellationToken cancellationToken) where TEntity : IEntity;
     Task<bool> Delete(int order, string name, IList<Guid> ids, CancellationToken cancellationToken);
+
+    Task<bool> DeleteOrTombstone<TEntity>(int order, string name, IList<TEntity> entities, CancellationToken cancellationToken) where TEntity : IEntity
+        => Delete(order, name, entities, cancellationToken);
 }
 
 public interface IBaseBoltDomainDbContext : IDbContext

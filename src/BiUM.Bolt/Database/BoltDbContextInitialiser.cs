@@ -64,11 +64,28 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
         BoltStatus? boltStatus = null;
         BoltTransaction? lastTransaction = null;
 
-        var boltStatuses = await GetResultsFromTable<TDbContext, BoltStatus>(DbContext, $"SELECT * FROM dbo.\"__BOLT_STATUS\" WHERE \"ACTIVE\" = true", cancellationToken);
+        var boltStatuses = await GetResultsFromTable<TDbContext, BoltStatus>(
+            DbContext,
+            $"SELECT * FROM dbo.\"__BOLT_STATUS\" WHERE \"ACTIVE\" = true ORDER BY \"CREATED\" DESC, \"CREATED_TIME\" DESC",
+            cancellationToken);
 
         if (boltStatuses.Any())
         {
             boltStatus = boltStatuses[0];
+        }
+
+        if (boltStatuses.Count > 1)
+        {
+            foreach (var staleStatus in boltStatuses.Skip(1))
+            {
+                staleStatus.Active = false;
+
+                _ = DbContext.Update(staleStatus);
+            }
+
+            await SaveChangesTransactionallyAsync(cancellationToken);
+
+            DbContext.ChangeTracker.Clear();
         }
 
         if (boltStatus?.LastTransactionId is not null)
@@ -181,11 +198,16 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
 
                     if (transaction.Delete)
                     {
-                        foreach (var boltEntity in boltEntities.Where(b => targetEntityMap.ContainsKey(b.Id)))
+                        foreach (var targetEntity in targetEntities)
                         {
-                            ReplaceTracked(trackedEntities, boltEntityClrType, boltEntity);
+                            if (targetEntity is IBaseEntity { Deleted: true })
+                            {
+                                continue;
+                            }
 
-                            DbContext.Remove(boltEntity);
+                            ReplaceTracked(trackedEntities, targetEntityClrType, targetEntity);
+
+                            DbContext.Remove(targetEntity);
                         }
                     }
                     else

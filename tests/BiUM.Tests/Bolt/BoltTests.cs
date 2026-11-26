@@ -1,4 +1,6 @@
 using BiUM.Bolt.Database;
+using BiUM.Bolt.Database.Entities;
+using BiUM.Contract.Models;
 using BiUM.Core.Audit;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Constants;
@@ -7,6 +9,8 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations.Schema;
 using Xunit;
+
+using BoltExtensions = BiUM.Bolt.Database.Extensions;
 
 namespace BiUM.Tests.Bolt;
 
@@ -126,6 +130,81 @@ public sealed class BoltTests
         AuditSuppressionScope.IsSuppressed.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task DeleteOrTombstone_ShouldAddMissingRecordOnceAsDeleted()
+    {
+        using var context = CreateContext();
+
+        var entity = new BoltTestEntity { Id = Guid.NewGuid(), Name = "Card", Deleted = true };
+
+        (await BoltExtensions.DeleteOrTombstone<BoltTestDbContext, BoltTestEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 2, nameof(BoltTestDbContext.Entities), [entity], CancellationToken.None)).Should().BeTrue();
+
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var stored = await context.Entities.AsNoTracking().SingleAsync();
+        var transaction = await context.BoltTransactions.AsNoTracking().SingleAsync();
+
+        stored.Deleted.Should().BeTrue();
+        transaction.Delete.Should().BeTrue();
+        transaction.Ids.Should().Be(entity.Id.ToString());
+
+        var again = new BoltTestEntity { Id = entity.Id, Name = "Card", Deleted = true };
+
+        (await BoltExtensions.DeleteOrTombstone<BoltTestDbContext, BoltTestEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 2, nameof(BoltTestDbContext.Entities), [again], CancellationToken.None)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Delete_ShouldWriteOnlyWhenRecordIsLiveInBolt()
+    {
+        using var context = CreateContext();
+
+        var live = new BoltTestEntity { Id = Guid.NewGuid(), Name = "Live" };
+        var deleted = new BoltTestEntity { Id = Guid.NewGuid(), Name = "Deleted", Deleted = true };
+
+        context.Entities.AddRange(live, deleted);
+
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        IList<Guid> ids = [live.Id, deleted.Id, Guid.NewGuid()];
+
+        (await BoltExtensions.Delete(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Entities), ids, CancellationToken.None)).Should().BeTrue();
+
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        (await context.Entities.AsNoTracking().CountAsync(e => e.Deleted)).Should().Be(2);
+        (await context.Entities.AsNoTracking().CountAsync()).Should().Be(2);
+        (await context.BoltTransactions.AsNoTracking().SingleAsync()).Ids.Should().Be(live.Id.ToString());
+
+        (await BoltExtensions.Delete(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Entities), ids, CancellationToken.None)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Delete_ShouldDoNothingWhenNotWriter()
+    {
+        using var context = CreateContext();
+
+        var writer = CreateWriterOptions();
+
+        writer.Branch = "Local";
+
+        IList<Guid> ids = [Guid.NewGuid()];
+
+        (await BoltExtensions.Delete(null!, context, CorrelationContext.Empty, writer, 1, nameof(BoltTestDbContext.Entities), ids, CancellationToken.None)).Should().BeFalse();
+        context.ChangeTracker.Entries().Should().BeEmpty();
+    }
+
+    private static BoltOptions CreateWriterOptions() => new()
+    {
+        Enable = true,
+        Branch = BoltOptions.WriterBranch,
+        Server = string.Empty,
+        ConnectionString = string.Empty,
+        Environment = BiAppEnvironments.Development
+    };
+
     private static BoltTestDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<BoltTestDbContext>()
@@ -152,5 +231,7 @@ public sealed class BoltTests
         }
 
         public DbSet<BoltTestEntity> Entities => Set<BoltTestEntity>();
+
+        public DbSet<BoltTransaction> BoltTransactions => Set<BoltTransaction>();
     }
 }

@@ -35,6 +35,7 @@ public static partial class ConfigureApp
             options.MainDatabaseName = mainDatabaseName;
         });
 
+        services.AddSingleton<BoltBulkPushJobStore>();
         services.AddSingleton<BoltBulkPushJobRunner>();
         services.AddScoped<IBoltBulkPushService, BoltBulkPushService>();
 

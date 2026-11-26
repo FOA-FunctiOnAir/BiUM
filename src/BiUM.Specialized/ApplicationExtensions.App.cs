@@ -1,5 +1,6 @@
 using BiUM.Core.Authorization;
 using BiUM.Core.Database;
+using BiUM.Core.Locking;
 using BiUM.Specialized.Database;
 using BiUM.Specialized.Middlewares;
 using Microsoft.AspNetCore.Builder;
@@ -32,7 +33,8 @@ public static partial class ApplicationExtensions
     {
         var initialiser = serviceProvider.GetRequiredService<IDbContextInitialiser>();
 
-        return initialiser.InitialiseAsync();
+        return serviceProvider.GetService<IDistributedLock>()
+            .RunExclusiveAsync(StartupLocks.Database, StartupLocks.Timeout, () => initialiser.InitialiseAsync());
     }
 
     public static Task SyncDatabase(this IServiceProvider serviceProvider)
@@ -40,6 +42,7 @@ public static partial class ApplicationExtensions
         var initialiser = serviceProvider.GetRequiredService<IDbContextInitialiser>();
         var runner = serviceProvider.GetRequiredService<ITransactionalUnitOfWorkRunner>();
 
-        return runner.RunAsync(() => initialiser.SeedAsync());
+        return serviceProvider.GetService<IDistributedLock>()
+            .RunExclusiveAsync(StartupLocks.Seed, StartupLocks.Timeout, () => runner.RunAsync(() => initialiser.SeedAsync()));
     }
 }

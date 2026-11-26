@@ -150,6 +150,7 @@ Hedef mikroserviste tüketim: ilgili event tipinde **`[Event]` boş**, **`StartC
 - **Kapsam yoksa**: anında yayın.
 - Kapsamın sahipleri: `RequestTransactionMiddleware` (HTTP mutasyonları) ve `TransactionalUnitOfWorkRunner` (RabbitMQ handler, MagicOnion, seed). Kapsam `AsyncLocal` ile alt çağrılara akar; iç içe çağrıda (`BeginOwned()` → `null`) dış kapsam kullanılır. Yayın `AfterCommitEventDispatcher.FlushAsync` ile yapılır (hata loglanır, istek etkilenmez).
 - `EntitySaveChangesInterceptor` entity olaylarını (`AddCreated/Updated/DeletedEvent`), `AuditLogEvent`'i ve `EntityChangesCommittedEvent`'i kapsam varsa kapsama bırakır; kapsam yoksa eskisi gibi `SavedChanges` anında yayınlar. Rollback edilen isteklerin olayları ve audit kayıtları artık yayınlanmaz.
+- **Commit sonrası aksiyon**: `AfterCommitEventScope.RunAfterCommitAsync(Func<Task>)` kapsam varsa aksiyonu kuyruğa alır (`EnqueueAction` / `DrainActions`), yoksa hemen çalıştırır. `AfterCommitEventDispatcher.FlushAsync` olaylardan sonra aksiyonları çalıştırır (hata loglanır); rollback'te `Discard` aksiyonları da atar. Örnek: Bolt'a silme yazımı ([Agents.Bolt.md](Agents.Bolt.md) §2).
 - Bellek kuyruğu kalıcı değildir: commit ile yayın arasında süreç düşerse olay kaybolur (knowledge senkronunda gece tam senkron bu boşluğu kapatır).
 
 ## 4.1.2. `EntityChangesCommittedEvent`

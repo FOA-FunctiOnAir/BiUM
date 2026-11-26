@@ -18,20 +18,30 @@ public static class AfterCommitEventDispatcher
 
         var events = scope.Drain();
 
-        if (rabbitMQClient is null || events.Count == 0)
+        if (rabbitMQClient is not null)
         {
-            return;
+            foreach (var message in events)
+            {
+                try
+                {
+                    await rabbitMQClient.PublishAsync(message, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "After-commit publish failed for {MessageType}", message.GetType().Name);
+                }
+            }
         }
 
-        foreach (var message in events)
+        foreach (var action in scope.DrainActions())
         {
             try
             {
-                await rabbitMQClient.PublishAsync(message, CancellationToken.None);
+                await action();
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "After-commit publish failed for {MessageType}", message.GetType().Name);
+                logger.LogError(ex, "After-commit action failed.");
             }
         }
     }

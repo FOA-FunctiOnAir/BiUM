@@ -49,6 +49,11 @@ Profilde **`Enable: false`** ise:
 - `IRedisClient` **o profil için DI’ya konmaz**.
 - Varsayılan `AddBiUMRedisClients` çağrısında `Enable` false ise uygulama **`IRedisClient`** olmadan da ayağa kalkabilir; Redis kullanan kodların bu durumu göz önünde bulundurması gerekir (veya özellik açılana kadar Redis çağrısı yapmaması).
 
-## 5. AI ajanları için
+## 5. Dağıtık kilit ve Bolt iş durumu
+
+- `IRedisClient` kayıtlıysa `IDistributedLock` Redis kilidini kullanır (`AddIfNotExistsAsync` / `ReplaceIfEqualsAsync` / `RemoveIfEqualsAsync`, anahtar `bium:lock:{environment}:{domain}:{name}`): [Agents.DistributedLock.md](Agents.DistributedLock.md).
+- Bolt toplu gönderim ilerlemesi `bium:bolt-push:{environment}:{domain}:{jobId}` anahtarında tutulur ([Agents.Bolt.md](Agents.Bolt.md) §3).
+
+## 6. AI ajanları için
 
 `RedisOptions` alanları, `RedisServiceCollectionExtensions` dal koşulları veya `RedisClient` API’si değişirse bu dosya ile kök **`AGENTS.md`** senkron tutulmalıdır.

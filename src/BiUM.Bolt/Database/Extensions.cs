@@ -141,7 +141,7 @@ public static class Extensions
         return true;
     }
 
-    public static async Task<bool> Delete<TDbContext, TEntity>(
+    public static Task<bool> Delete<TDbContext, TEntity>(
         this IBaseBoltDbContext boltDomainDbContext,
         TDbContext dbContext,
         CorrelationContext correlationContext,
@@ -153,47 +153,12 @@ public static class Extensions
         where TDbContext : DbContext
         where TEntity : IEntity
     {
-        if (boltOptions is null || !boltOptions.CanWrite)
-        {
-            return false;
-        }
-
-        if (entity is null)
-        {
-            return false;
-        }
-
-        if (BoltExtensionsPropertyCache.GetOrAdd((dbContext.GetType(), name), static key => key.Item1.GetProperty(key.Item2))?.GetValue(dbContext) is not IQueryable<IEntity> linqQuery)
-        {
-            return false;
-        }
-
-        var existEntity = await linqQuery.AsNoTracking().Where(x => x.Id == entity.Id).ToListAsync(cancellationToken);
-
-        if (existEntity.Count != 0)
-        {
-            if (entity is IBaseEntity baseEntity)
-            {
-                baseEntity.Deleted = true;
-
-                _ = dbContext.Update(baseEntity);
-            }
-
-            var boltTransaction = new BoltTransaction
-            {
-                TableName = name,
-                Ids = entity.Id.ToString(),
-                Delete = true,
-                SortOrder = order
-            };
-
-            _ = dbContext.Add(boltTransaction);
-        }
-
-        return true;
+        return entity is null
+            ? Task.FromResult(false)
+            : DeleteCoreAsync(dbContext, boltOptions, order, name, [entity.Id], null, cancellationToken);
     }
 
-    public static async Task<bool> Delete<TDbContext>(
+    public static Task<bool> Delete<TDbContext>(
         this IBaseBoltDbContext boltDomainDbContext,
         TDbContext dbContext,
         CorrelationContext correlationContext,
@@ -204,49 +169,12 @@ public static class Extensions
         CancellationToken cancellationToken)
         where TDbContext : DbContext
     {
-        if (boltOptions is null || !boltOptions.CanWrite)
-        {
-            return false;
-        }
-
-        if (id == Guid.Empty)
-        {
-            return false;
-        }
-
-        if (BoltExtensionsPropertyCache.GetOrAdd((dbContext.GetType(), name), static key => key.Item1.GetProperty(key.Item2))?.GetValue(dbContext) is not IQueryable<IEntity> linqQuery)
-        {
-            return false;
-        }
-
-        var existEntities = await linqQuery.AsNoTracking().Where(x => x.Id == id).ToListAsync(cancellationToken);
-
-        if (existEntities.Count > 0)
-        {
-            var existEntity = existEntities.FirstOrDefault();
-
-            if (existEntity is IBaseEntity baseEntity)
-            {
-                baseEntity.Deleted = true;
-
-                _ = dbContext.Update(baseEntity);
-            }
-
-            var boltTransaction = new BoltTransaction
-            {
-                TableName = name,
-                Ids = id.ToString(),
-                Delete = true,
-                SortOrder = order
-            };
-
-            _ = dbContext.Add(boltTransaction);
-        }
-
-        return true;
+        return id == Guid.Empty
+            ? Task.FromResult(false)
+            : DeleteCoreAsync(dbContext, boltOptions, order, name, [id], null, cancellationToken);
     }
 
-    public static async Task<bool> Delete<TDbContext, TEntity>(
+    public static Task<bool> Delete<TDbContext, TEntity>(
         this IBaseBoltDbContext boltDomainDbContext,
         TDbContext dbContext,
         CorrelationContext correlationContext,
@@ -258,52 +186,12 @@ public static class Extensions
         where TDbContext : DbContext
         where TEntity : IEntity
     {
-        if (boltOptions is null || !boltOptions.CanWrite)
-        {
-            return false;
-        }
-
-        if (entities is null || entities.Count == 0)
-        {
-            return false;
-        }
-
-        if (BoltExtensionsPropertyCache.GetOrAdd((dbContext.GetType(), name), static key => key.Item1.GetProperty(key.Item2))?.GetValue(dbContext) is not IQueryable<IEntity> linqQuery)
-        {
-            return false;
-        }
-
-        var existEntities = await linqQuery.AsNoTracking().Where(x => entities.Select(e => e.Id).Contains(x.Id)).ToListAsync(cancellationToken);
-
-        var deleteEntities = entities.Where(x => existEntities.Select(x => x.Id).Contains(x.Id));
-
-        if (deleteEntities.Any())
-        {
-            foreach (var entity in deleteEntities)
-            {
-                if (entity is IBaseEntity baseEntity)
-                {
-                    baseEntity.Deleted = true;
-
-                    _ = dbContext.Update(baseEntity);
-                }
-            }
-
-            var boltTransaction = new BoltTransaction
-            {
-                TableName = name,
-                Ids = string.Join(";", entities.Select(e => e.Id.ToString()).Distinct()),
-                Delete = true,
-                SortOrder = order
-            };
-
-            _ = dbContext.Add(boltTransaction);
-        }
-
-        return true;
+        return entities is null || entities.Count == 0
+            ? Task.FromResult(false)
+            : DeleteCoreAsync(dbContext, boltOptions, order, name, [.. entities.Select(e => e.Id)], null, cancellationToken);
     }
 
-    public static async Task<bool> Delete<TDbContext>(
+    public static Task<bool> Delete<TDbContext>(
         this IBaseBoltDbContext boltDomainDbContext,
         TDbContext dbContext,
         CorrelationContext correlationContext,
@@ -314,12 +202,68 @@ public static class Extensions
         CancellationToken cancellationToken)
         where TDbContext : DbContext
     {
+        return ids is null || ids.Count == 0
+            ? Task.FromResult(false)
+            : DeleteCoreAsync(dbContext, boltOptions, order, name, [.. ids], null, cancellationToken);
+    }
+
+    public static Task<bool> DeleteOrTombstone<TDbContext, TEntity>(
+        this IBaseBoltDbContext boltDomainDbContext,
+        TDbContext dbContext,
+        CorrelationContext correlationContext,
+        BoltOptions boltOptions,
+        int order,
+        string name,
+        TEntity entity,
+        CancellationToken cancellationToken)
+        where TDbContext : DbContext
+        where TEntity : IEntity
+    {
+        return entity is null
+            ? Task.FromResult(false)
+            : DeleteCoreAsync(dbContext, boltOptions, order, name, [entity.Id], new Dictionary<Guid, IEntity> { [entity.Id] = entity }, cancellationToken);
+    }
+
+    public static Task<bool> DeleteOrTombstone<TDbContext, TEntity>(
+        this IBaseBoltDbContext boltDomainDbContext,
+        TDbContext dbContext,
+        CorrelationContext correlationContext,
+        BoltOptions boltOptions,
+        int order,
+        string name,
+        IList<TEntity> entities,
+        CancellationToken cancellationToken)
+        where TDbContext : DbContext
+        where TEntity : IEntity
+    {
+        if (entities is null || entities.Count == 0)
+        {
+            return Task.FromResult(false);
+        }
+
+        var tombstones = entities.DistinctBy(e => e.Id).ToDictionary(e => e.Id, e => (IEntity)e);
+
+        return DeleteCoreAsync(dbContext, boltOptions, order, name, [.. tombstones.Keys], tombstones, cancellationToken);
+    }
+
+    private static async Task<bool> DeleteCoreAsync<TDbContext>(
+        TDbContext dbContext,
+        BoltOptions boltOptions,
+        int order,
+        string name,
+        IReadOnlyCollection<Guid> ids,
+        IReadOnlyDictionary<Guid, IEntity>? tombstones,
+        CancellationToken cancellationToken)
+        where TDbContext : DbContext
+    {
         if (boltOptions is null || !boltOptions.CanWrite)
         {
             return false;
         }
 
-        if (ids is null || ids.Count == 0)
+        var distinctIds = ids.Where(id => id != Guid.Empty).Distinct().ToList();
+
+        if (distinctIds.Count == 0)
         {
             return false;
         }
@@ -329,30 +273,60 @@ public static class Extensions
             return false;
         }
 
-        var existEntities = await linqQuery.AsNoTracking().Where(x => ids.Contains(x.Id)).ToListAsync(cancellationToken);
+        var existEntities = await linqQuery.IgnoreQueryFilters().AsNoTracking().Where(x => distinctIds.Contains(x.Id)).ToListAsync(cancellationToken);
+        var existEntityMap = existEntities.ToDictionary(x => x.Id);
 
-        if (existEntities.Count != 0)
+        var changedIds = new List<Guid>();
+
+        foreach (var id in distinctIds)
         {
-            foreach (var entity in existEntities)
+            if (existEntityMap.TryGetValue(id, out var existEntity))
             {
-                if (entity is IBaseEntity baseEntity)
+                if (existEntity is IBaseEntity existBaseEntity)
                 {
-                    baseEntity.Deleted = true;
+                    if (existBaseEntity.Deleted)
+                    {
+                        continue;
+                    }
 
-                    _ = dbContext.Update(baseEntity);
+                    existBaseEntity.Deleted = true;
+
+                    _ = dbContext.Update(existBaseEntity);
                 }
+                else
+                {
+                    _ = dbContext.Remove(existEntity);
+                }
+
+                changedIds.Add(id);
+
+                continue;
             }
 
-            var boltTransaction = new BoltTransaction
+            if (tombstones is not null && tombstones.TryGetValue(id, out var tombstone) && tombstone is IBaseEntity tombstoneBaseEntity)
             {
-                TableName = name,
-                Ids = string.Join(";", existEntities.Select(e => e.Id.ToString()).Distinct()),
-                Delete = true,
-                SortOrder = order
-            };
+                tombstoneBaseEntity.Deleted = true;
 
-            _ = dbContext.Add(boltTransaction);
+                _ = dbContext.Add(tombstoneBaseEntity);
+
+                changedIds.Add(id);
+            }
         }
+
+        if (changedIds.Count == 0)
+        {
+            return false;
+        }
+
+        var boltTransaction = new BoltTransaction
+        {
+            TableName = name,
+            Ids = string.Join(";", changedIds),
+            Delete = true,
+            SortOrder = order
+        };
+
+        _ = dbContext.Add(boltTransaction);
 
         return true;
     }

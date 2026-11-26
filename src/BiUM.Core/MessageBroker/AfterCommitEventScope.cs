@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace BiUM.Core.MessageBroker;
 
@@ -9,6 +10,7 @@ public sealed class AfterCommitEventScope
     private static readonly AsyncLocal<AfterCommitEventScope?> Ambient = new();
 
     private readonly List<IBaseEvent> _events = [];
+    private readonly List<Func<Task>> _actions = [];
     private readonly Dictionary<Type, object> _states = [];
 
     private AfterCommitEventScope()
@@ -36,6 +38,40 @@ public sealed class AfterCommitEventScope
         lock (_events)
         {
             _events.Add(message);
+        }
+    }
+
+    public static Task RunAfterCommitAsync(Func<Task> action)
+    {
+        var scope = Current;
+
+        if (scope is null)
+        {
+            return action();
+        }
+
+        scope.EnqueueAction(action);
+
+        return Task.CompletedTask;
+    }
+
+    public void EnqueueAction(Func<Task> action)
+    {
+        lock (_events)
+        {
+            _actions.Add(action);
+        }
+    }
+
+    public IReadOnlyList<Func<Task>> DrainActions()
+    {
+        lock (_events)
+        {
+            var actions = _actions.ToArray();
+
+            _actions.Clear();
+
+            return actions;
         }
     }
 
@@ -75,6 +111,7 @@ public sealed class AfterCommitEventScope
         lock (_events)
         {
             _events.Clear();
+            _actions.Clear();
             _states.Clear();
         }
     }

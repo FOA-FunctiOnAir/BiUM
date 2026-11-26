@@ -18,6 +18,9 @@ public interface IBoltBulkPushService
 
 public sealed class BoltBulkPushService : SpecializedBase, IBoltBulkPushService
 {
+    public const string AlreadyRunningMessageCode = "bolt_push_already_running";
+    public const string JobNotFoundMessageCode = "bolt_push_job_not_found";
+
     private readonly BoltBulkPushJobRunner _jobRunner;
     private readonly BoltOptions _boltOptions;
 
@@ -36,7 +39,16 @@ public sealed class BoltBulkPushService : SpecializedBase, IBoltBulkPushService
             return response;
         }
 
-        response.Value = _jobRunner.Start(CorrelationContext);
+        var job = await _jobRunner.StartAsync(CorrelationContext, cancellationToken);
+
+        if (job is null)
+        {
+            await AddMessage(response, AlreadyRunningMessageCode, cancellationToken);
+
+            return response;
+        }
+
+        response.Value = job;
 
         return response;
     }
@@ -50,11 +62,11 @@ public sealed class BoltBulkPushService : SpecializedBase, IBoltBulkPushService
             return response;
         }
 
-        var job = _jobRunner.Get(jobId);
+        var job = await _jobRunner.GetAsync(jobId);
 
         if (job is null)
         {
-            await AddMessage(response, "bolt_push_job_not_found", cancellationToken);
+            await AddMessage(response, JobNotFoundMessageCode, cancellationToken);
 
             return response;
         }

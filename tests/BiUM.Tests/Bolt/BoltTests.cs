@@ -228,6 +228,38 @@ public sealed class BoltTests
         Environment = BiAppEnvironments.Development
     };
 
+    [Fact]
+    public async Task Pending_transactions_skip_last_and_follow_created_sort_order()
+    {
+        await using var context = CreateContext();
+
+        var day = new DateOnly(2026, 11, 27);
+        var last = NewTransaction(day, new TimeOnly(10, 0, 0, 500), 1);
+        var sameSecond = NewTransaction(day, new TimeOnly(10, 0, 0, 100), 2);
+        var later = NewTransaction(day, new TimeOnly(10, 0, 1), 1);
+        var earlier = NewTransaction(day, new TimeOnly(9, 59, 59), 3);
+        var nextDay = NewTransaction(day.AddDays(1), new TimeOnly(8, 0), 0);
+
+        context.BoltTransactions.AddRange(last, sameSecond, later, earlier, nextDay);
+
+        await context.SaveChangesAsync();
+
+        var pending = await BoltTransactionQueries.Pending(context.BoltTransactions.AsNoTracking(), last).ToListAsync();
+        var all = await BoltTransactionQueries.Pending(context.BoltTransactions.AsNoTracking(), null).ToListAsync();
+
+        pending.Select(x => x.Id).Should().Equal(later.Id, sameSecond.Id, nextDay.Id);
+        all.Select(x => x.Id).Should().Equal(last.Id, later.Id, sameSecond.Id, earlier.Id, nextDay.Id);
+    }
+
+    private static BoltTransaction NewTransaction(DateOnly created, TimeOnly createdTime, int sortOrder) => new()
+    {
+        Id = Guid.NewGuid(),
+        TableName = "Entities",
+        Created = created,
+        CreatedTime = createdTime,
+        SortOrder = sortOrder
+    };
+
     private static BoltTestDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<BoltTestDbContext>()

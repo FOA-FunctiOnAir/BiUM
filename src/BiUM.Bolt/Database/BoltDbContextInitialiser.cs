@@ -14,7 +14,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -64,10 +63,13 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
         BoltStatus? boltStatus = null;
         BoltTransaction? lastTransaction = null;
 
-        var boltStatuses = await GetResultsFromTable<TDbContext, BoltStatus>(
-            DbContext,
-            $"SELECT * FROM dbo.\"__BOLT_STATUS\" WHERE \"ACTIVE\" = true ORDER BY \"CREATED\" DESC, \"CREATED_TIME\" DESC",
-            cancellationToken);
+        var boltStatuses = await DbContext.Set<BoltStatus>()
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(x => x.Active)
+            .OrderByDescending(x => x.Created)
+            .ThenByDescending(x => x.CreatedTime)
+            .ToListAsync(cancellationToken);
 
         if (boltStatuses.Any())
         {
@@ -88,26 +90,14 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
             DbContext.ChangeTracker.Clear();
         }
 
-        if (boltStatus?.LastTransactionId is not null)
-        {
-            var boltTransactions = await GetResultsFromTable<TBoltDbContext, BoltTransaction>(
-                BoltDbContext,
-                FormattableStringFactory.Create($"SELECT * FROM dbo.\"__BOLT_TRANSACTION\" WHERE \"ID\" = '{boltStatus.LastTransactionId}'"),
-                cancellationToken);
+        var transactions = BoltDbContext.Set<BoltTransaction>().IgnoreQueryFilters().AsNoTracking();
 
-            if (boltTransactions.Any())
-            {
-                lastTransaction = boltTransactions[0];
-            }
+        if (boltStatus?.LastTransactionId is Guid lastTransactionIdFromStatus)
+        {
+            lastTransaction = await transactions.FirstOrDefaultAsync(x => x.Id == lastTransactionIdFromStatus, cancellationToken);
         }
 
-        var lastTransactionQueryStatement = lastTransaction is null ? string.Empty : $" WHERE \"ID\" != '{lastTransaction.Id}' AND (\"CREATED\" > '{lastTransaction.Created:yyyy-MM-dd}' or (\"CREATED\" = '{lastTransaction.Created:yyyy-MM-dd}' and \"CREATED_TIME\" > '{lastTransaction.CreatedTime:HH:mm:ss}'))";
-        var lastTransactionQuery = "SELECT * FROM dbo.\"__BOLT_TRANSACTION\"" + (string.IsNullOrEmpty(lastTransactionQueryStatement) ? "" : lastTransactionQueryStatement) + " ORDER BY \"CREATED\" ASC, \"SORT_ORDER\" ASC, \"CREATED_TIME\" ASC";
-
-        var allTransactions = await GetResultsFromTable<TBoltDbContext, BoltTransaction>(
-            BoltDbContext,
-            FormattableStringFactory.Create(lastTransactionQuery),
-            cancellationToken);
+        var allTransactions = await BoltTransactionQueries.Pending(transactions, lastTransaction).ToListAsync(cancellationToken);
 
         if (!allTransactions.Any())
         {
@@ -379,14 +369,6 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
         });
 
         return factory.Invoke(context);
-    }
-
-    private static async Task<IList<TResultEntity>> GetResultsFromTable<TTargetDbContext, TResultEntity>(TTargetDbContext context, FormattableString queryString, CancellationToken cancellationToken)
-        where TTargetDbContext : DbContext
-    {
-        var query = context.Database.SqlQuery<TResultEntity>(queryString);
-
-        return await query.ToArrayAsync(cancellationToken);
     }
 
     private static List<IEntity> OrderHierarchically(List<IEntity> entities, Type entityClrType)

@@ -90,15 +90,45 @@ public sealed class NativeDatabaseRegistrationTests
     }
 
     [Theory]
-    [InlineData("MSSQL")]
     [InlineData("InMemory")]
-    public void AddBiUMNativeDatabase_rejects_non_postgresql_types(string type)
+    [InlineData("SQLite")]
+    public void AddBiUMNativeDatabase_rejects_unsupported_types(string type)
     {
         var services = CreateServices();
 
         var act = () => services.AddBiUMNativeDatabase(BuildConfig(type), DatabaseName);
 
         act.Should().Throw<NotSupportedException>();
+    }
+
+    [Fact]
+    public void AddBiUMNativeDatabase_registers_sql_server_database()
+    {
+        var services = CreateServices();
+
+        services.AddBiUMNativeDatabase(BuildConfig("MSSQL", "Server=localhost;Database=test_native;User Id=u;Password=p;TrustServerCertificate=True;"), DatabaseName, typeof(NativeDatabaseRegistrationTests).Assembly);
+
+        using var provider = services.BuildServiceProvider();
+
+        provider.GetRequiredKeyedService<INativeDatabase>(DatabaseName).Should().BeOfType<SqlServerNativeDatabase>();
+        provider.GetRequiredService<NativeDatabaseRegistration>().DatabaseType.Should().Be("MSSQL");
+        provider.GetServices<NativeSchemaMigration>().Should().ContainSingle(migration => migration is TestNativeMigration);
+    }
+
+    [Fact]
+    public async Task AddBiUMReadOnlyNativeDatabase_sql_server_rejects_writes()
+    {
+        var services = CreateServices();
+
+        services.AddBiUMReadOnlyNativeDatabase(BuildConfig("MSSQL", "Server=localhost;Database=test_native;User Id=u;Password=p;TrustServerCertificate=True;"), DatabaseName);
+
+        using var provider = services.BuildServiceProvider();
+
+        var database = provider.GetRequiredKeyedService<INativeDatabase>(DatabaseName);
+        var act = () => database.DropRangePartitionsBeforeAsync(new NativeRangePartitionSet("dbo", "READING", NativePartitionInterval.Day), DateTime.UtcNow, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*read-only*");
+        services.Should().NotContain(descriptor => descriptor.ServiceType == typeof(NativeDatabaseInitialiser));
     }
 
     [Fact]

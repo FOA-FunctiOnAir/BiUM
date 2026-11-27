@@ -2,6 +2,7 @@ using BiUM.Core.Common.Configs;
 using BiUM.Core.Database.Native;
 using BiUM.Core.Extensions;
 using BiUM.Specialized.Database.Native;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -28,26 +29,12 @@ public static class NativeDatabaseServiceCollectionExtensions
             return services;
         }
 
-        var databaseOptions = configuration.GetDatabaseOptions(name);
+        var databaseType = GetSupportedDatabaseType(configuration, name);
+        var connectionString = BuildConnectionString(configuration, name, databaseType, 100, false);
 
-        if (databaseOptions.Type != DatabaseTypes.PostgreSQL)
-        {
-            throw new NotSupportedException($"Native database {name} supports only {DatabaseTypes.PostgreSQL}; configured type is {databaseOptions.Type}.");
-        }
+        AddNativeDataSource(services, name, databaseType, connectionString, false);
 
-        var connectionStringBuilder = new NpgsqlConnectionStringBuilder(configuration.GetRequiredDatabaseConnectionString(name))
-        {
-            Pooling = true,
-            MinPoolSize = 0,
-            MaxPoolSize = 100,
-            KeepAlive = 30
-        };
-
-        var connectionString = connectionStringBuilder.ConnectionString;
-
-        AddNativeDataSource(services, name, connectionString);
-
-        services.AddSingleton(new NativeDatabaseRegistration(name, connectionString));
+        services.AddSingleton(new NativeDatabaseRegistration(name, databaseType, connectionString));
 
         if (!services.Any(descriptor => descriptor.ServiceType == typeof(NativeDatabaseInitialiser)))
         {
@@ -68,7 +55,7 @@ public static class NativeDatabaseServiceCollectionExtensions
 
         services.AddHealthChecks().Add(new Diagnostics.HealthChecks.HealthCheckRegistration(
             $"native-database-{name.ToLowerInvariant()}",
-            serviceProvider => new NativeDatabaseHealthCheck(serviceProvider.GetRequiredKeyedService<NpgsqlDataSource>(name)),
+            serviceProvider => new NativeDatabaseHealthCheck(serviceProvider.GetRequiredKeyedService<INativeDatabase>(name)),
             failureStatus: null,
             tags: ["ready"]));
 
@@ -88,14 +75,49 @@ public static class NativeDatabaseServiceCollectionExtensions
             return services;
         }
 
-        var databaseOptions = configuration.GetDatabaseOptions(name);
+        var databaseType = GetSupportedDatabaseType(configuration, name);
 
-        if (databaseOptions.Type != DatabaseTypes.PostgreSQL)
+        AddNativeDataSource(services, name, databaseType, BuildConnectionString(configuration, name, databaseType, maxPoolSize, true), true);
+
+        return services;
+    }
+
+    private const string ReadOnlySessionOption = "-c default_transaction_read_only=on";
+
+    private static string GetSupportedDatabaseType(IConfiguration configuration, string name)
+    {
+        var databaseType = configuration.GetDatabaseOptions(name).Type;
+
+        if (databaseType is not (DatabaseTypes.PostgreSQL or DatabaseTypes.MSSQL))
         {
-            throw new NotSupportedException($"Native database {name} supports only {DatabaseTypes.PostgreSQL}; configured type is {databaseOptions.Type}.");
+            throw new NotSupportedException($"Native database {name} supports only {DatabaseTypes.PostgreSQL} and {DatabaseTypes.MSSQL}; configured type is {databaseType}.");
         }
 
-        var connectionStringBuilder = new NpgsqlConnectionStringBuilder(configuration.GetRequiredDatabaseConnectionString(name))
+        return databaseType;
+    }
+
+    private static string BuildConnectionString(IConfiguration configuration, string name, string databaseType, int maxPoolSize, bool readOnly)
+    {
+        var connectionString = configuration.GetRequiredDatabaseConnectionString(name);
+
+        if (databaseType == DatabaseTypes.MSSQL)
+        {
+            var sqlBuilder = new SqlConnectionStringBuilder(connectionString)
+            {
+                Pooling = true,
+                MinPoolSize = 0,
+                MaxPoolSize = maxPoolSize
+            };
+
+            if (readOnly)
+            {
+                sqlBuilder.ApplicationIntent = ApplicationIntent.ReadOnly;
+            }
+
+            return sqlBuilder.ConnectionString;
+        }
+
+        var npgsqlBuilder = new NpgsqlConnectionStringBuilder(connectionString)
         {
             Pooling = true,
             MinPoolSize = 0,
@@ -103,19 +125,30 @@ public static class NativeDatabaseServiceCollectionExtensions
             KeepAlive = 30
         };
 
-        connectionStringBuilder.Options = string.IsNullOrWhiteSpace(connectionStringBuilder.Options)
-            ? ReadOnlySessionOption
-            : $"{connectionStringBuilder.Options} {ReadOnlySessionOption}";
+        if (readOnly)
+        {
+            npgsqlBuilder.Options = string.IsNullOrWhiteSpace(npgsqlBuilder.Options)
+                ? ReadOnlySessionOption
+                : $"{npgsqlBuilder.Options} {ReadOnlySessionOption}";
+        }
 
-        AddNativeDataSource(services, name, connectionStringBuilder.ConnectionString);
-
-        return services;
+        return npgsqlBuilder.ConnectionString;
     }
 
-    private const string ReadOnlySessionOption = "-c default_transaction_read_only=on";
-
-    private static void AddNativeDataSource(IServiceCollection services, string name, string connectionString)
+    private static void AddNativeDataSource(IServiceCollection services, string name, string databaseType, string connectionString, bool readOnly)
     {
+        if (databaseType == DatabaseTypes.MSSQL)
+        {
+            services.AddKeyedSingleton<INativeDatabase>(name, (serviceProvider, key) =>
+                new SqlServerNativeDatabase(
+                    (string)key!,
+                    connectionString,
+                    readOnly,
+                    serviceProvider.GetRequiredService<ILogger<SqlServerNativeDatabase>>()));
+
+            return;
+        }
+
         services.AddKeyedSingleton(name, (serviceProvider, _) =>
             new NpgsqlDataSourceBuilder(connectionString)
                 .UseLoggerFactory(serviceProvider.GetRequiredService<ILoggerFactory>())

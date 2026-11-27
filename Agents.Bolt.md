@@ -38,12 +38,12 @@ Bolt carries **System tenant definitions** (parameters, screens, services, BiUM 
 - Job state: `BoltBulkPushJobStore` writes progress (at most once a second and at the end) to Redis when `IRedisClient` is registered (`bium:bolt-push:{environment}:{domain}:{jobId}` and `…:current`, TTL 1 day), so `GetBoltAllJob` works from any pod; otherwise in pod memory.
 - Each root is pushed in its own DI scope with the caller's correlation context but a **new `CorrelationId`** (`CorrelationContext.WithCorrelationId`), so the reader applies roots as separate groups.
 - `GetAsync(jobId)` returns progress (`bolt_push_job_not_found` when unknown). Message codes are constants on `BoltBulkPushService` (`AlreadyRunningMessageCode`, `JobNotFoundMessageCode`).
-- HTTP: `BoltController` under `/api/base/Bolt/` — `UpdateBoltAll`, `GetBoltAllJob?jobId=`, `UpdateBoltDomainTranslation`, `UpdateBoltDomainCrud`, `UpdateBoltDomainDynamicApi` (`{ id }`). Microservices also expose their own route (e.g. Parameters `POST /api/parameters/Parameter/UpdateBoltAll`, `GET …/GetBoltAllJob`) for screen page actions.
-- Message codes above must exist in the ms `__TRANSLATION` table (they travel to other environments through the `DomainTranslations` source).
+- HTTP: `BoltController` under `/api/base/Bolt/` — `UpdateBoltAll`, `GetBoltAllJob?jobId=`, `UpdateBoltDomainTranslation`, `UpdateBoltDomainCrud`, `UpdateBoltDomainDynamicApi` (`{ id }`). The job runs **all** push sources of the ms that receives the request (its own tables + BiUM base tables), so there is no per-ms `UpdateBoltAll` endpoint: the gateway maps `/api/<ms>/base/*` to `/api/base/*`, and the BiDynamic frontend routes `api/base/Bolt/...?microserviceId=<id>` to that ms (`BASE_ENDPOINTS_REQUIRING_MS_ID`). The "Tümünü Bolt'a Gönder" action lives on the Configuration Microservices list as a row action (`microserviceId = row.id`, dev only).
+- Message codes above are seeded by BiUM (see §7); they also travel to other environments through the `DomainTranslations` source.
 
 ## 4. Reading (`EqualizeAsync`)
 
-- Reads `__BOLT_STATUS` (newest active row → `LAST_TRANSACTION_ID`; older active rows, e.g. left by pods that ran concurrently before the lock, are deactivated). If that transaction is not found in Bolt (e.g. Bolt DB recreated) all Bolt transactions are replayed.
+- Queries are LINQ (`BoltTransactionQueries.Pending`), so equalize runs on PostgreSQL and MSSQL. Reads `__BOLT_STATUS` (newest active row → `LAST_TRANSACTION_ID`; older active rows, e.g. left by pods that ran concurrently before the lock, are deactivated). If that transaction is not found in Bolt (e.g. Bolt DB recreated) all Bolt transactions are replayed.
 - Transactions are grouped by `CorrelationId`; each group is saved in one transaction (`ITransactionalUnitOfWorkRunner`). Entities are taken from the **current** Bolt row (not a snapshot), upserted/deleted by `Id`, parents ordered by `ParentId` when present.
 - Delete transactions act on the **local** rows with those ids (the Bolt row may already be gone for hard-deleted entities): rows that are missing or already deleted locally are skipped, others are removed (soft delete for `IBaseEntity`).
 - Same-data skip also applies here (rows equal to the local row are not updated → no entity events). If the same entity appears in several transactions of one group, the last instance wins.
@@ -62,3 +62,10 @@ Bolt carries **System tenant definitions** (parameters, screens, services, BiUM 
 - Bolt DB name = `BoltOptions.BoltDatabaseName` (`DatabaseName`, else main DB name) on the Bolt server (`BoltOptions:ConnectionString` with `{0}`).
 - With migrations (`add-migration.ps1` creates `<Domain>.Migrations.Postgres.Bolt` / `.Mssql.Bolt` when `AddBolt<BoltDbContext` is present) only the writer migrates the Bolt DB. An existing Bolt DB created by `EnsureCreated` must be dropped before the first migration-based start.
 - A ms `BoltDbContext` subclasses the main context; the main context's Bolt-options constructor must be `protected` so design-time tools and DI see a single public constructor.
+
+## 7. BiUM message translations
+
+- `BiUMTranslationSeeder.SeedAsync(IDbContext)` (`BiUM.Specialized/Database`) runs at the end of `SyncDatabase()` (inside the `startup-seed` lock and the same `ITransactionalUnitOfWorkRunner` transaction) in every environment and every ms. Every ms `SyncAll` must call `SyncDatabase()`.
+- Data: `BiUMTranslationSeedData` — BiUM message codes (today the five `bolt_*` codes) for the BiDynamic application in 11 languages, with **fixed UUID v7 ids** for `__TRANSLATION` and `__TRANSLATION_DETAIL`, so every environment gets the same ids and Bolt sees them as same data.
+- Insert-only: an existing translation is matched by `APPLICATION_ID` + `CODE`, a detail by `TRANSLATION_ID` + `LANGUAGE_ID` (or the seed id). Existing rows and texts edited on screen are never overwritten; a seed row deleted locally (`DELETED = true`) is not re-added.
+- A new BiUM message code is added to `BiUMTranslationSeedData` with new fixed ids; no ms script is needed.

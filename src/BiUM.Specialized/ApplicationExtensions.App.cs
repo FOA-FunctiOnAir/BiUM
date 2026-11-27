@@ -42,7 +42,17 @@ public static partial class ApplicationExtensions
         var initialiser = serviceProvider.GetRequiredService<IDbContextInitialiser>();
         var runner = serviceProvider.GetRequiredService<ITransactionalUnitOfWorkRunner>();
 
+        var dbContext = serviceProvider.GetService<IDbContext>();
+
         return serviceProvider.GetService<IDistributedLock>()
-            .RunExclusiveAsync(StartupLocks.Seed, StartupLocks.Timeout, () => runner.RunAsync(() => initialiser.SeedAsync()));
+            .RunExclusiveAsync(StartupLocks.Seed, StartupLocks.Timeout, () => runner.RunAsync(async () =>
+            {
+                await initialiser.SeedAsync();
+
+                if (dbContext is not null)
+                {
+                    _ = await BiUMTranslationSeeder.SeedAsync(dbContext);
+                }
+            }));
     }
 }

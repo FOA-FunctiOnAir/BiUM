@@ -1,5 +1,5 @@
+using BiUM.Core.Database.Native;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Npgsql;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,20 +8,18 @@ namespace BiUM.Specialized.Database.Native;
 
 internal sealed class NativeDatabaseHealthCheck : IHealthCheck
 {
-    private readonly NpgsqlDataSource _dataSource;
+    private readonly INativeDatabase _database;
 
-    public NativeDatabaseHealthCheck(NpgsqlDataSource dataSource)
+    public NativeDatabaseHealthCheck(INativeDatabase database)
     {
-        _dataSource = dataSource;
+        _database = database;
     }
 
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         try
         {
-            await using var command = _dataSource.CreateCommand("SELECT 1");
-
-            await command.ExecuteScalarAsync(cancellationToken);
+            await _database.ExecuteAsync(new PingCommand(), cancellationToken);
 
             return HealthCheckResult.Healthy();
         }
@@ -29,5 +27,10 @@ internal sealed class NativeDatabaseHealthCheck : IHealthCheck
         {
             return new HealthCheckResult(context.Registration.FailureStatus, exception: ex);
         }
+    }
+
+    private sealed record PingCommand : NativeSqlCommand
+    {
+        public override string Sql => "SELECT 1";
     }
 }

@@ -40,9 +40,10 @@ public static class BiUMServiceFactory
             return new TestBiDbContext(sp, opts, sp.GetRequiredService<EntitySaveChangesInterceptor>());
         });
 
+        services.AddScoped<IDbContext>(sp => sp.GetRequiredService<TestBiDbContext>());
+
         configure?.Invoke(services);
 
-        services.AddScoped<IDbContext>(sp => sp.GetRequiredService<TestBiDbContext>());
         services.AddScoped<ICrudService, CrudService>();
         services.AddScoped<ICompensationService, CompensationService>();
 

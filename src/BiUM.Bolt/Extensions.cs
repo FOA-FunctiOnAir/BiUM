@@ -2,10 +2,13 @@ using BiUM.Bolt.Database;
 using BiUM.Bolt.Services;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Common.Exceptions;
+using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Database;
 using BiUM.Specialized.Interceptors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using System;
+using System.Linq.Expressions;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -38,6 +41,7 @@ public static partial class ConfigureApp
         services.AddSingleton<BoltBulkPushJobStore>();
         services.AddSingleton<BoltBulkPushJobRunner>();
         services.AddScoped<IBoltBulkPushService, BoltBulkPushService>();
+        services.AddScoped<IBoltEntityService, BoltEntityService>();
 
         if (!boltOptions.Enable)
         {
@@ -78,6 +82,44 @@ public static partial class ConfigureApp
         where TSource : class, IBoltPushSource
     {
         services.AddScoped<IBoltPushSource, TSource>();
+
+        return services;
+    }
+
+    public static IServiceCollection AddBoltEntityPushSource<TEntity>(this IServiceCollection services, int order, string? name = null)
+        where TEntity : class, IEntity
+    {
+        services.AddSingleton(new BoltEntityPushSourceDefinition<TEntity>(name ?? typeof(TEntity).Name, order));
+        services.AddScoped<IBoltPushSource, BoltEntityPushSource<TEntity>>();
+
+        return services;
+    }
+
+    public static IServiceCollection AddBoltTreePushSource<TEntity>(this IServiceCollection services, int order, string? name = null)
+        where TEntity : class, IEntity
+    {
+        services.AddSingleton(new BoltEntityPushSourceDefinition<TEntity>(name ?? typeof(TEntity).Name, order));
+        services.AddScoped<IBoltPushSource, BoltTreePushSource<TEntity>>();
+
+        return services;
+    }
+
+    public static IServiceCollection AddBoltChildPushSource<TEntity, TChild>(this IServiceCollection services, int order, Expression<Func<TChild, Guid>> parentKey, string? name = null)
+        where TEntity : class, IEntity
+        where TChild : class, IEntity
+    {
+        services.AddSingleton(new BoltChildPushSourceDefinition<TEntity, TChild>(name ?? typeof(TEntity).Name, order, parentKey));
+        services.AddScoped<IBoltPushSource, BoltChildPushSource<TEntity, TChild>>();
+
+        return services;
+    }
+
+    public static IServiceCollection AddBoltEntityPushSource<TEntity, TTranslation>(this IServiceCollection services, int order, string? name = null)
+        where TEntity : class, IEntity
+        where TTranslation : TranslationBaseEntity
+    {
+        services.AddSingleton(new BoltEntityPushSourceDefinition<TEntity>(name ?? typeof(TEntity).Name, order));
+        services.AddScoped<IBoltPushSource, BoltEntityPushSource<TEntity, TTranslation>>();
 
         return services;
     }

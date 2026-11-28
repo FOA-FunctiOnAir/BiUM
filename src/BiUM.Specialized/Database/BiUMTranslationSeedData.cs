@@ -76,6 +76,34 @@ internal static class BiUMTranslationSeedData
             new(Guid.Parse("01a21c9f-85ed-7877-a7ae-600f9f7c9bcd"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Outro envio ao Bolt está em andamento. Tente novamente quando terminar."),
             new(Guid.Parse("01a21c9f-85ed-7f1c-aed5-b6317379b4c8"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Boshqa Bolt yuborish jarayoni hozir ishlamoqda. U tugagach qayta urinib ko'ring."),
             new(Guid.Parse("01a21c9f-85ed-7cd6-b6d5-7952b1958b19"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Başqa bir Bolt göndərməsi hazırda icra olunur. Bitdikdən sonra yenidən cəhd edin.")
+        ]),
+        new(Guid.Parse("01a21d9d-0b93-7610-8d77-85e12e2aa8c6"), "bolt_service_authentication_not_supported",
+        [
+            new(Guid.Parse("01a21d9d-0b93-7eb8-b243-88929a32d455"), Guid.Parse("c7b4e773-c3c7-5923-a931-d3f3d6fc66d3"), "Kimlik doğrulama tanımı bağlı servisler Bolt'a gönderilemez; kimlik bilgileri her ortamda ayrı tanımlanır."),
+            new(Guid.Parse("01a21d9d-0b93-7875-bbf3-06ce649ad5b3"), Guid.Parse("cb22c1d7-bd52-5dd9-8b31-0031b4a53880"), "Services with an authentication definition cannot be sent to Bolt; credentials are defined separately in each environment."),
+            new(Guid.Parse("01a21d9d-0b93-7cd9-8843-9989b499917b"), Guid.Parse("df56d15e-ba49-53d3-b950-c4ce9df0e661"), "لا يمكن إرسال الخدمات المرتبطة بتعريف مصادقة إلى Bolt؛ يتم تعريف بيانات الاعتماد بشكل منفصل في كل بيئة."),
+            new(Guid.Parse("01a21d9d-0b93-746b-bc51-8d547d18244c"), Guid.Parse("1b4f36bb-08a8-4e86-a6d2-3a3f09a71bb3"), "Dienste mit einer Authentifizierungsdefinition können nicht an Bolt gesendet werden; Anmeldedaten werden in jeder Umgebung separat definiert."),
+            new(Guid.Parse("01a21d9d-0b93-7a46-aaea-40bd8cf8193e"), Guid.Parse("6c2c103f-fe48-44fa-96b0-f1c4573eb66a"), "Сервисы с определением аутентификации нельзя отправить в Bolt; учетные данные задаются отдельно в каждой среде."),
+            new(Guid.Parse("01a21d9d-0b93-7d26-97db-149bb6d22dc2"), Guid.Parse("aaa632ff-d69e-46c3-844b-7ea88e229d46"), "关联身份验证定义的服务无法发送到 Bolt；凭据在每个环境中单独定义。"),
+            new(Guid.Parse("01a21d9d-0b93-77cb-8418-f9a69441043b"), Guid.Parse("4759c07d-9e22-44bd-ade4-fca41b1b5831"), "Los servicios con una definición de autenticación no se pueden enviar a Bolt; las credenciales se definen por separado en cada entorno."),
+            new(Guid.Parse("01a21d9d-0b93-749c-a64f-23d9dba16bc4"), Guid.Parse("4c535b36-8f76-4b95-a7a8-8dfab562a216"), "Les services liés à une définition d'authentification ne peuvent pas être envoyés à Bolt ; les identifiants sont définis séparément dans chaque environnement."),
+            new(Guid.Parse("01a21d9d-0b93-76ab-b252-667b2d0aebe5"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Serviços com definição de autenticação não podem ser enviados ao Bolt; as credenciais são definidas separadamente em cada ambiente."),
+            new(Guid.Parse("01a21d9d-0b93-7d77-b879-d685f1fdcc08"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Autentifikatsiya taʼrifi bog'langan servislarni Boltga yuborib bo'lmaydi; kirish maʼlumotlari har bir muhitda alohida belgilanadi."),
+            new(Guid.Parse("01a21d9d-0b93-7249-ab28-cc0c3524e2c0"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Autentifikasiya təsviri bağlı servislər Bolt-a göndərilə bilməz; giriş məlumatları hər mühitdə ayrıca təyin edilir.")
+        ]),
+        new(Guid.Parse("01a21d9d-0b93-79e4-b403-f7188aa6f442"), "bolt_event_credential_not_supported",
+        [
+            new(Guid.Parse("01a21d9d-0b93-717a-8240-d15c1b017887"), Guid.Parse("c7b4e773-c3c7-5923-a931-d3f3d6fc66d3"), "Kimlik bilgisi bağlı event'ler Bolt'a gönderilemez; kimlik bilgileri her ortamda ayrı tanımlanır."),
+            new(Guid.Parse("01a21d9d-0b93-7c0d-a9a5-7b0f884c688f"), Guid.Parse("cb22c1d7-bd52-5dd9-8b31-0031b4a53880"), "Events with a credential cannot be sent to Bolt; credentials are defined separately in each environment."),
+            new(Guid.Parse("01a21d9d-0b93-78a2-a4a8-d1e1f54bb94d"), Guid.Parse("df56d15e-ba49-53d3-b950-c4ce9df0e661"), "لا يمكن إرسال الأحداث المرتبطة ببيانات اعتماد إلى Bolt؛ يتم تعريف بيانات الاعتماد بشكل منفصل في كل بيئة."),
+            new(Guid.Parse("01a21d9d-0b93-7362-a245-13437e530797"), Guid.Parse("1b4f36bb-08a8-4e86-a6d2-3a3f09a71bb3"), "Ereignisse mit Anmeldedaten können nicht an Bolt gesendet werden; Anmeldedaten werden in jeder Umgebung separat definiert."),
+            new(Guid.Parse("01a21d9d-0b93-7999-9749-b294645976b8"), Guid.Parse("6c2c103f-fe48-44fa-96b0-f1c4573eb66a"), "События с учетными данными нельзя отправить в Bolt; учетные данные задаются отдельно в каждой среде."),
+            new(Guid.Parse("01a21d9d-0b93-70f9-99b9-b18336fa7c6e"), Guid.Parse("aaa632ff-d69e-46c3-844b-7ea88e229d46"), "关联凭据的事件无法发送到 Bolt；凭据在每个环境中单独定义。"),
+            new(Guid.Parse("01a21d9d-0b93-7348-96d2-9eff082d0c2a"), Guid.Parse("4759c07d-9e22-44bd-ade4-fca41b1b5831"), "Los eventos con credenciales no se pueden enviar a Bolt; las credenciales se definen por separado en cada entorno."),
+            new(Guid.Parse("01a21d9d-0b93-7083-84d3-ee445222a642"), Guid.Parse("4c535b36-8f76-4b95-a7a8-8dfab562a216"), "Les événements liés à des identifiants ne peuvent pas être envoyés à Bolt ; les identifiants sont définis séparément dans chaque environnement."),
+            new(Guid.Parse("01a21d9d-0b93-7bee-b990-a7a3b3384928"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Eventos com credenciais não podem ser enviados ao Bolt; as credenciais são definidas separadamente em cada ambiente."),
+            new(Guid.Parse("01a21d9d-0b93-75ae-ad7f-0d28987d2b82"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Kirish maʼlumoti bog'langan eventlarni Boltga yuborib bo'lmaydi; kirish maʼlumotlari har bir muhitda alohida belgilanadi."),
+            new(Guid.Parse("01a21d9d-0b93-78af-918b-8cba161aa533"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Giriş məlumatı bağlı event-lər Bolt-a göndərilə bilməz; giriş məlumatları hər mühitdə ayrıca təyin edilir.")
         ])
     ];
 }

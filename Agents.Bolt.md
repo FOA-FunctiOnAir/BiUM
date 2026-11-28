@@ -41,6 +41,22 @@ Bolt carries **System tenant definitions** (parameters, screens, services, BiUM 
 - HTTP: `BoltController` under `/api/base/Bolt/` — `UpdateBoltAll`, `GetBoltAllJob?jobId=`, `UpdateBoltDomainTranslation`, `UpdateBoltDomainCrud`, `UpdateBoltDomainDynamicApi` (`{ id }`). The job runs **all** push sources of the ms that receives the request (its own tables + BiUM base tables), so there is no per-ms `UpdateBoltAll` endpoint: the gateway maps `/api/<ms>/base/*` to `/api/base/*`, and the BiDynamic frontend routes `api/base/Bolt/...?microserviceId=<id>` to that ms (`BASE_ENDPOINTS_REQUIRING_MS_ID`). The "Tümünü Bolt'a Gönder" action lives on the Configuration Microservices list as a row action (`microserviceId = row.id`, dev only).
 - Message codes above are seeded by BiUM (see §7); they also travel to other environments through the `DomainTranslations` source.
 
+## 3a. Generic entity push (`IBoltEntityService`)
+
+For definition tables that need no custom logic, a ms registers push sources instead of writing `UpdateBolt*` code (`Services/BoltEntityService.cs`, registered by `AddBolt` even when Bolt is disabled, so repositories can always inject it):
+
+| Registration | Push unit | Ids |
+|---|---|---|
+| `AddBoltEntityPushSource<TEntity>(order)` | one row | System rows (`ITenantBaseEntity.TenantId == System`; non-tenant entities: all rows), deleted included |
+| `AddBoltEntityPushSource<TEntity, TTranslation>(order)` | row + its `TranslationBaseEntity` rows (`RECORD_ID`); Bolt translations missing in dev are deleted | same |
+| `AddBoltTreePushSource<TEntity>(order)` | root + all System descendants by `ParentId` in one group (parents before children for the reader); Bolt descendants missing in dev are deleted | System roots (`ParentId == null`) |
+| `AddBoltChildPushSource<TEntity, TChild>(order, x => x.ParentKey)` | row + child rows by the FK; Bolt children missing in dev are deleted | System rows |
+
+- Every push checks `GetWriteDeniedMessageCode` and rejects non-System rows (`bolt_system_record_required`). A deleted row (or deleted root / parent: all its rows) goes through `DeleteOrTombstone`.
+- The DbSet name written to `__BOLT_TRANSACTION.TABLE_NAME` is the Bolt context property of type `DbSet<TEntity>`.
+- Delete APIs call `IBoltEntityService.DeleteAfterCommitAsync<TEntity>(id)` when the row is really removed (no-op unless dev writer + System tenant + BiDynamic; deletes only rows live in Bolt). Deactivated rows (`Active = false`) go with the next push like any edit.
+- Do not use it for counters or environment-specific state (e.g. number sequences), or when children must be filtered or transformed; write a custom `IBoltPushSource` then.
+
 ## 4. Reading (`EqualizeAsync`)
 
 - Queries are LINQ (`BoltTransactionQueries.Pending`), so equalize runs on PostgreSQL and MSSQL. Reads `__BOLT_STATUS` (newest active row → `LAST_TRANSACTION_ID`; older active rows, e.g. left by pods that ran concurrently before the lock, are deactivated). If that transaction is not found in Bolt (e.g. Bolt DB recreated) all Bolt transactions are replayed.
@@ -66,6 +82,6 @@ Bolt carries **System tenant definitions** (parameters, screens, services, BiUM 
 ## 7. BiUM message translations
 
 - `BiUMTranslationSeeder.SeedAsync(IDbContext)` (`BiUM.Specialized/Database`) runs at the end of `SyncDatabase()` (inside the `startup-seed` lock and the same `ITransactionalUnitOfWorkRunner` transaction) in every environment and every ms. Every ms `SyncAll` must call `SyncDatabase()`.
-- Data: `BiUMTranslationSeedData` — BiUM message codes (today the five `bolt_*` codes) for the BiDynamic application in 11 languages, with **fixed UUID v7 ids** for `__TRANSLATION` and `__TRANSLATION_DETAIL`, so every environment gets the same ids and Bolt sees them as same data.
+- Data: `BiUMTranslationSeedData` — BiUM message codes (seven `bolt_*` codes: the five generic ones plus `bolt_service_authentication_not_supported` / `bolt_event_credential_not_supported` used by Configuration when a service/event bound to an environment-specific credential is pushed) for the BiDynamic application in 11 languages, with **fixed UUID v7 ids** for `__TRANSLATION` and `__TRANSLATION_DETAIL`, so every environment gets the same ids and Bolt sees them as same data.
 - Insert-only: an existing translation is matched by `APPLICATION_ID` + `CODE`, a detail by `TRANSLATION_ID` + `LANGUAGE_ID` (or the seed id). Existing rows and texts edited on screen are never overwritten; a seed row deleted locally (`DELETED = true`) is not re-added.
 - A new BiUM message code is added to `BiUMTranslationSeedData` with new fixed ids; no ms script is needed.

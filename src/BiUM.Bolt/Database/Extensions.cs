@@ -43,6 +43,8 @@ public static class Extensions
             return false;
         }
 
+        entity = BoltLocalProperties.ForBolt(dbContext, entity);
+
         if (BoltExtensionsPropertyCache.GetOrAdd((dbContext.GetType(), name), static key => key.Item1.GetProperty(key.Item2))?.GetValue(dbContext) is not IQueryable<IEntity> linqQuery)
         {
             return false;
@@ -99,7 +101,7 @@ public static class Extensions
 
         var changedIds = new List<Guid>();
 
-        foreach (var chunk in entities.DistinctBy(e => e.Id).Chunk(ExistingRowsQueryChunkSize))
+        foreach (var chunk in entities.DistinctBy(e => e.Id).Select(e => BoltLocalProperties.ForBolt(dbContext, e)).Chunk(ExistingRowsQueryChunkSize))
         {
             var existEntityMap = await LoadExistingAsync(linqQuery, [.. chunk.Select(e => e.Id)], cancellationToken);
 
@@ -223,7 +225,7 @@ public static class Extensions
     {
         return entity is null
             ? Task.FromResult(false)
-            : DeleteCoreAsync(dbContext, boltOptions, order, name, [entity.Id], new Dictionary<Guid, IEntity> { [entity.Id] = entity }, cancellationToken);
+            : DeleteCoreAsync(dbContext, boltOptions, order, name, [entity.Id], new Dictionary<Guid, IEntity> { [entity.Id] = BoltLocalProperties.ForBolt(dbContext, entity) }, cancellationToken);
     }
 
     public static Task<bool> DeleteOrTombstone<TDbContext, TEntity>(
@@ -243,7 +245,7 @@ public static class Extensions
             return Task.FromResult(false);
         }
 
-        var tombstones = entities.DistinctBy(e => e.Id).ToDictionary(e => e.Id, e => (IEntity)e);
+        var tombstones = entities.DistinctBy(e => e.Id).ToDictionary(e => e.Id, e => (IEntity)BoltLocalProperties.ForBolt(dbContext, e));
 
         return DeleteCoreAsync(dbContext, boltOptions, order, name, [.. tombstones.Keys], tombstones, cancellationToken);
     }

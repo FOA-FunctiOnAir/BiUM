@@ -53,7 +53,7 @@ public static class BoltEntityComparer
 
         return entityType
             .GetProperties()
-            .Where(p => p.PropertyInfo is not null && !p.IsShadowProperty() && !IgnoredProperties.Contains(p.Name))
+            .Where(p => p.PropertyInfo is not null && !p.IsShadowProperty() && !IgnoredProperties.Contains(p.Name) && !BoltLocalProperties.Get(clrType).Contains(p.PropertyInfo))
             .Select(p => p.PropertyInfo!)
             .ToArray();
     }

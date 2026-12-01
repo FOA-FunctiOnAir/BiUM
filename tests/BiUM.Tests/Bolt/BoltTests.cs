@@ -2,6 +2,7 @@ using BiUM.Bolt.Database;
 using BiUM.Bolt.Database.Entities;
 using BiUM.Contract.Models;
 using BiUM.Core.Audit;
+using BiUM.Core.Common.Attributes;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Constants;
 using BiUM.Infrastructure.Common.Models;
@@ -219,6 +220,78 @@ public sealed class BoltTests
         context.ChangeTracker.Entries().Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task AddOrUpdate_ShouldWriteBoltLocalPropertiesEmptyAndIgnoreTheirChanges()
+    {
+        using var context = CreateContext();
+
+        var source = new BoltSecretEntity { Id = Guid.NewGuid(), Name = "Client", Secret = "dev-secret", Url = "https://dev", Port = 1883 };
+
+        (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltSecretEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Secrets), source, CancellationToken.None)).Should().BeTrue();
+
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var stored = await context.Secrets.AsNoTracking().SingleAsync();
+
+        stored.Name.Should().Be("Client");
+        stored.Secret.Should().BeEmpty();
+        stored.Url.Should().BeNull();
+        stored.Port.Should().BeNull();
+        source.Secret.Should().Be("dev-secret");
+        source.Url.Should().Be("https://dev");
+        source.Port.Should().Be(1883);
+
+        var secretChanged = new BoltSecretEntity { Id = source.Id, Name = "Client", Secret = "other-secret", Url = "https://other", Port = 8883 };
+
+        (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltSecretEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Secrets), [secretChanged], CancellationToken.None)).Should().BeFalse();
+
+        var nameChanged = new BoltSecretEntity { Id = source.Id, Name = "Renamed", Secret = "other-secret" };
+
+        (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltSecretEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Secrets), [nameChanged], CancellationToken.None)).Should().BeTrue();
+
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        (await context.Secrets.AsNoTracking().SingleAsync()).Secret.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DeleteOrTombstone_ShouldWriteBoltLocalPropertiesEmpty()
+    {
+        using var context = CreateContext();
+
+        var entity = new BoltSecretEntity { Id = Guid.NewGuid(), Name = "Client", Secret = "dev-secret", Deleted = true };
+
+        (await BoltExtensions.DeleteOrTombstone<BoltTestDbContext, BoltSecretEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Secrets), entity, CancellationToken.None)).Should().BeTrue();
+
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        (await context.Secrets.AsNoTracking().SingleAsync()).Secret.Should().BeEmpty();
+        entity.Secret.Should().Be("dev-secret");
+    }
+
+    [Fact]
+    public void BoltLocalProperties_ShouldKeepLocalValuesAndBeIgnoredByComparer()
+    {
+        using var context = CreateContext();
+
+        var local = new BoltSecretEntity { Id = Guid.NewGuid(), Name = "Client", Secret = "prod-secret", Url = "https://prod", Port = 8883 };
+        var fromBolt = new BoltSecretEntity { Id = local.Id, Name = "Client", Secret = string.Empty };
+
+        BoltEntityComparer.AreEqual(context, fromBolt, local).Should().BeTrue();
+
+        fromBolt.Name = "Renamed";
+
+        BoltLocalProperties.KeepLocalValues(local, fromBolt);
+
+        fromBolt.Name.Should().Be("Renamed");
+        fromBolt.Secret.Should().Be("prod-secret");
+        fromBolt.Url.Should().Be("https://prod");
+        fromBolt.Port.Should().Be(8883);
+    }
+
     private static BoltOptions CreateWriterOptions() => new()
     {
         Enable = true,
@@ -279,6 +352,25 @@ public sealed class BoltTests
         public byte[]? Payload { get; set; }
     }
 
+    [Table("BOLT_SECRET_TEST", Schema = "dbo")]
+    private sealed class BoltSecretEntity : BaseEntity
+    {
+        [Column("NAME")]
+        public string? Name { get; set; }
+
+        [BoltLocal]
+        [Column("SECRET")]
+        public required string Secret { get; set; }
+
+        [BoltLocal]
+        [Column("URL")]
+        public string? Url { get; set; }
+
+        [BoltLocal]
+        [Column("PORT")]
+        public int? Port { get; set; }
+    }
+
     private sealed class BoltTestDbContext : DbContext
     {
         public BoltTestDbContext(DbContextOptions<BoltTestDbContext> options) : base(options)
@@ -286,6 +378,8 @@ public sealed class BoltTests
         }
 
         public DbSet<BoltTestEntity> Entities => Set<BoltTestEntity>();
+
+        public DbSet<BoltSecretEntity> Secrets => Set<BoltSecretEntity>();
 
         public DbSet<BoltTransaction> BoltTransactions => Set<BoltTransaction>();
     }

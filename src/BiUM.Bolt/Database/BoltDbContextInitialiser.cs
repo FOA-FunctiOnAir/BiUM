@@ -210,6 +210,8 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
                                     continue;
                                 }
 
+                                BoltLocalProperties.KeepLocalValues(targetEntity, boltEntity);
+
                                 ReplaceTracked(trackedEntities, boltEntityClrType, boltEntity);
 
                                 DbContext.Update(boltEntity);

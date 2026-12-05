@@ -49,7 +49,7 @@ Yerel commit/rollback yalnızca **Pending** anlık görüntü satırlarında iş
 ## 5. Bağlam yayılımı
 
 - **`CorrelationContext.CompensationSessionId`**: zincirde taşınması için HTTP’de `x-correlation-context` (ve RabbitMQ header’ları) kullanılır.
-- **Outbound HTTP** (`HttpClientService`): accessor doluysa header her zaman accessor’dan üretilir; böylece bir MS içinde oturum güncellendikten sonraki çağrılar Gateway üzerinden geçmese bile doğru bağlamı taşır.
+- **Outbound HTTP / gRPC** (`HttpClientService`, `CorrelationContextFilter`): gelen ham header yalnız accessor bağlamı değişmediyse aynen iletilir; bağlam değiştiyse (ör. BPMN instance oturumunu `WithCompensationSessionId` ile ekledi) header accessor’dan üretilir. Böylece BPMN oturumundan yapılan tüm çağrılar o oturumla gider ve hedef ms’te compensatable tablolar `[CompensatableApi]` olmadan da snapshot alır (`[CompensatableApi]` yalnız doğrudan ekran→API çağrıları içindir). Ayrıntı: [Agents.HttpClientService.md](Agents.HttpClientService.md) §4.
 - Ayrıntı: [Agents.CorrelationContext.md](Agents.CorrelationContext.md), [Agents.HttpClientService.md](Agents.HttpClientService.md) § Correlation.
 
 ## 6. İlgili kod konumları

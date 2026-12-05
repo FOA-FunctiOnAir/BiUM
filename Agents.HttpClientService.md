@@ -43,11 +43,10 @@ Bu belge, FOA servislerinin birbirini **HTTP** üzerinden çağırması için Bi
 
 `TryAddCorrelationContext`:
 
-1. **`CorrelationContextHttpItems.PassthroughHeader`** (`HttpContext.Items`) doluysa — extractor middleware gelen header’ı buraya yazar; servis bağlamı yerelde değiştirilmediyse — outbound’a **aynı Base64 blob** kopyalanır (yeniden MemoryPack/Brotli yok).
-2. Passthrough yoksa ve **`ICorrelationContextAccessor.CorrelationContext` doluysa** accessor serileştirilir (ör. telafi oturumu eklendi, Gateway zenginleştirdi).
-3. **`CompensatableApiActionFilter`** bağlamı güncellediğinde passthrough item silinir; sonraki hop serialize eder.
+1. **Passthrough** (`CorrelationContextPassthrough.TryGetHeader`): extractor middleware gelen ham header’ı `CorrelationContextHttpItems.PassthroughHeader`, çözülen nesneyi `CorrelationContextHttpItems.PassthroughContext` içine yazar. Ham header yalnız accessor hâlâ **aynı nesneyi** (`ReferenceEquals`) tutuyorsa (bağlam yerelde değişmediyse) ya da accessor boşsa outbound’a **aynı Base64 blob** olarak kopyalanır (yeniden MemoryPack/Brotli yok).
+2. Accessor bağlamı değiştirildiyse (`With…` yeni nesne üretir: telafi oturumu eklendi — BPMN instance oturumu, `CompensatableApiActionFilter` —, Gateway zenginleştirdi vb.) accessor serileştirilir. Passthrough item’ını silmeye gerek yoktur (`CompensatableApiActionFilter` yine siler).
 
-gRPC **`CorrelationContextFilter`** aynı passthrough → serialize sırasını kullanır.
+gRPC **`CorrelationContextFilter`** aynı kuralı kullanır; **`ForwardHeadersFilter`** ham `x-correlation-context` başlığını iletmez (yalnız `accept-language`).
 
 Böylece zincirlenen çağrılarda tenant, kullanıcı ve telafi oturumu gibi alanlar korunur; orkestrasyon servisleri Gateway’e dönmeden doğrudan MS çağırsa bile güncel bağlam taşınır.
 

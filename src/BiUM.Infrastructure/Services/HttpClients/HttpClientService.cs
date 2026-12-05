@@ -9,6 +9,7 @@ using BiUM.Core.Constants;
 using BiUM.Core.HttpClients;
 using BiUM.Core.Serialization;
 using BiUM.Infrastructure.Common.Models;
+using BiUM.Infrastructure.Middlewares;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Hosting;
@@ -1381,19 +1382,14 @@ public class HttpClientService : IHttpClientsService
 
     private void TryAddCorrelationContext(HttpRequestMessage request)
     {
-        var httpContext = _httpContextAccessor.HttpContext;
+        var correlationContext = _correlationContextAccessor.CorrelationContext;
 
-        if (httpContext is not null &&
-            httpContext.Items.TryGetValue(CorrelationContextHttpItems.PassthroughHeader, out var passthroughObj) &&
-            passthroughObj is string passthroughHeader &&
-            !string.IsNullOrEmpty(passthroughHeader))
+        if (CorrelationContextPassthrough.TryGetHeader(_httpContextAccessor.HttpContext, correlationContext, out var passthroughHeader))
         {
             request.Headers.TryAddWithoutValidation(HeaderKeys.CorrelationContext, passthroughHeader);
 
             return;
         }
-
-        var correlationContext = _correlationContextAccessor.CorrelationContext;
 
         if (correlationContext is not null)
         {

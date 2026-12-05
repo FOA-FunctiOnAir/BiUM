@@ -42,6 +42,7 @@ internal sealed class CorrelationContextExtractorMiddleware
             {
                 correlationContextAccessor.CorrelationContext = correlationContext;
                 context.Items[CorrelationContextHttpItems.PassthroughHeader] = headerValue;
+                context.Items[CorrelationContextHttpItems.PassthroughContext] = correlationContext;
             }
         }
         catch (Exception ex)

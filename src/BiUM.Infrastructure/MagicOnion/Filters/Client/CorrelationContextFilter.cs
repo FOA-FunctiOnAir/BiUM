@@ -1,6 +1,7 @@
 using BiUM.Core.Authorization;
 using BiUM.Core.Constants;
 using BiUM.Core.Serialization;
+using BiUM.Infrastructure.Middlewares;
 using MagicOnion.Client;
 using Microsoft.AspNetCore.Http;
 using System;
@@ -36,17 +37,14 @@ internal sealed class CorrelationContextFilter : IClientFilter
 
         var httpContext = _httpContextAccessor.HttpContext;
 
-        if (httpContext is not null &&
-            httpContext.Items.TryGetValue(CorrelationContextHttpItems.PassthroughHeader, out var passthroughObj) &&
-            passthroughObj is string passthroughHeader &&
-            !string.IsNullOrEmpty(passthroughHeader))
+        var correlationContext = _correlationContextAccessor.CorrelationContext;
+
+        if (CorrelationContextPassthrough.TryGetHeader(httpContext, correlationContext, out var passthroughHeader))
         {
             headers.Add(HeaderKeys.CorrelationContext, passthroughHeader);
         }
         else
         {
-            var correlationContext = _correlationContextAccessor.CorrelationContext;
-
             if (correlationContext is not null)
             {
                 var bytes = _correlationContextSerializer.Serialize(correlationContext);

@@ -9,8 +9,7 @@ internal sealed class ForwardHeadersFilter : IClientFilter
 {
     private static readonly string[] AllowedHeaderKeys =
     [
-        "accept-language",
-        "x-correlation-context"
+        "accept-language"
     ];
 
     private static readonly string[] BlockedHeaderKeys =

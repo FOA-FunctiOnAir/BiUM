@@ -110,30 +110,12 @@ jobs:
             --no-build \
             --verbosity minimal
 
-      - name: Setup NuGet Source
-        if: github.event_name != 'pull_request'
-        run: |
-          PACKAGE_USER=$(echo ${{ github.repository_owner }} | tr '[:upper:]' '[:lower:]')
-          PACKAGE_SOURCE=https://nuget.pkg.github.com/$PACKAGE_USER/index.json
-
-          echo "PACKAGE_USER=$PACKAGE_USER" >> $GITHUB_ENV
-          echo "PACKAGE_SOURCE=$PACKAGE_SOURCE" >> $GITHUB_ENV
-
-      - name: Add GitHub NuGet Source
-        if: github.event_name != 'pull_request'
-        run: |
-          dotnet nuget add source $PACKAGE_SOURCE \
-            --name github \
-            --username $PACKAGE_USER \
-            --password ${{ secrets.SECRET_KEY }} \
-            --store-password-in-clear-text
-
       - name: Publish Packages to GitHub NuGet Source
         if: github.event_name != 'pull_request'
         run: |
           dotnet nuget push \
             **/*.nupkg \
-            --source "github" \
+            --source "bium" \
             --api-key ${{ secrets.SECRET_KEY }} \
             --skip-duplicate
 
@@ -142,6 +124,6 @@ jobs:
         run: |
           dotnet nuget push \
             **/*.snupkg \
-            --source "github" \
+            --source "bium" \
             --api-key ${{ secrets.SECRET_KEY }} \
             --skip-duplicate

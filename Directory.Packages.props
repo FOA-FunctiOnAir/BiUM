@@ -7,7 +7,7 @@
     <PackageVersion Include="AspNetCore.HealthChecks.UI.Client" Version="9.0.0" />
     <PackageVersion Include="AspNetCore.HealthChecks.Uris" Version="9.0.0" />
     <PackageVersion Include="AutoMapper" Version="17.0.0" />
-    <PackageVersion Include="BiUM.BiMapper" Version="1.0.2" />
+    <PackageVersion Include="BiUM.BiMapper" Version="1.0.3" />
     <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="12.1.1" />
     <PackageVersion Include="MagicOnion" Version="7.0.9" />
     <PackageVersion Include="MagicOnion.Abstractions" Version="7.0.9" />

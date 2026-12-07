@@ -316,7 +316,7 @@ internal sealed class SqlServerNativeDatabase : INativeDatabase
             .ToList();
     }
 
-    private SqlCommand CreateCommand(NativeSqlStatement statement, SqlConnection connection, SqlTransaction? transaction)
+    private static SqlCommand CreateCommand(NativeSqlStatement statement, SqlConnection connection, SqlTransaction? transaction)
     {
         var command = new SqlCommand(statement.Sql, connection, transaction);
 

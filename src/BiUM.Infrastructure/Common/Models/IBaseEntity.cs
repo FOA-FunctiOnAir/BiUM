@@ -1,5 +1,3 @@
-using AutoMapper;
-using BiUM.Core.MessageBroker;
 using System;
 
 namespace BiUM.Infrastructure.Common.Models;
@@ -23,10 +21,4 @@ public interface IBaseEntity : IEntity
     public Guid? UpdatedBy { get; set; }
 
     public bool Test { get; set; }
-
-    public IBaseEvent? AddCreatedEvent(IMapper? mapper, IBaseEvent? baseEvent);
-
-    public IBaseEvent? AddUpdatedEvent(IMapper? mapper, IBaseEvent? baseEvent);
-
-    public IBaseEvent? AddDeletedEvent(IMapper? mapper, IBaseEvent? baseEvent);
 }

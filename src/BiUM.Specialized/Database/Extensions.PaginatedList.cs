@@ -1,6 +1,6 @@
-using AutoMapper;
 using BiUM.Contract.Models.Api;
 using BiUM.Contract.Models.MessageBroker;
+using BiUM.Core.Mapping;
 using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
@@ -55,7 +55,7 @@ public static partial class Extensions
     public static async Task<PaginatedApiResponse<TDestination>> ToPaginatedListAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
         IBaseQuery baseQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default
     )
         where TSource : class
@@ -79,7 +79,7 @@ public static partial class Extensions
     public static async Task<PaginatedApiResponse<TDestination>> ToPaginatedListAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
         IBaseQuery baseQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default
     )
@@ -106,7 +106,7 @@ public static partial class Extensions
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, bool>> predicate,
         IBaseQuery baseQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default
     )
         where TSource : class
@@ -131,7 +131,7 @@ public static partial class Extensions
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, bool>> predicate,
         IBaseQuery baseQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default
     )
@@ -158,7 +158,7 @@ public static partial class Extensions
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, int, bool>> predicate,
         IBaseQuery baseQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default
     )
         where TSource : class
@@ -183,7 +183,7 @@ public static partial class Extensions
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, int, bool>> predicate,
         IBaseQuery baseQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default
     )

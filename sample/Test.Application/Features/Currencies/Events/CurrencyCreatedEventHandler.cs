@@ -1,27 +1,31 @@
-using BiApp.Test.Domain.Events;
-using BiUM.Core.MessageBroker;
-using MediatR;
+using BiUM.Core.MessageBroker.EntityEvents;
 using Microsoft.Extensions.Logging;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace BiApp.Test.Application.Features.Currencies.Events;
 
-public class CurrencyCreatedEventHandler : IEventHandler<CurrencyCreatedEvent>
+[EntityEventSource("test", "Currency")]
+public class CurrencyEventModel
 {
-    private readonly ISender _mediator;
+    public string Name { get; set; } = string.Empty;
+
+    public string Code { get; set; } = string.Empty;
+}
+
+public class CurrencyCreatedEventHandler : IEntityCreatedHandler<CurrencyEventModel>
+{
     private readonly ILogger<CurrencyCreatedEventHandler> _logger;
 
-    public CurrencyCreatedEventHandler(
-        ISender mediator,
-        ILogger<CurrencyCreatedEventHandler> logger)
+    public CurrencyCreatedEventHandler(ILogger<CurrencyCreatedEventHandler> logger)
     {
-        _mediator = mediator;
         _logger = logger;
     }
 
-    public async Task HandleAsync(CurrencyCreatedEvent @event, CancellationToken cancellationToken)
+    public Task CreatedAsync(EntityEventContext<CurrencyEventModel> context, CancellationToken cancellationToken)
     {
-        _logger.LogWarning("CurrencyCreatedEvent triggered for {Name}", @event.Name);
+        _logger.LogWarning("Currency created event triggered for {Name}", context.Data.Name);
+
+        return Task.CompletedTask;
     }
 }

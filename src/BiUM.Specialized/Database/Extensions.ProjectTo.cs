@@ -1,6 +1,5 @@
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
 using BiUM.Contract.Models.Api;
+using BiUM.Core.Mapping;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Common.Mapper;
 using Microsoft.EntityFrameworkCore;
@@ -17,31 +16,31 @@ public static partial class Extensions
 {
     public static Task<List<TDestination>> ProjectToListAsync<TDestination>(
         this IQueryable source,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TDestination : class
-        => source.ProjectTo<TDestination>(mapper.ConfigurationProvider).AsNoTracking().ToListAsync(cancellationToken);
+        => source.ProjectTo<TDestination>(mapper).AsNoTracking().ToListAsync(cancellationToken);
 
     public static Task<TDestination?> ProjectToFirstOrDefaultAsync<TDestination>(
         this IQueryable source,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TDestination : class
-        => source.ProjectTo<TDestination>(mapper.ConfigurationProvider).AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+        => source.ProjectTo<TDestination>(mapper).AsNoTracking().FirstOrDefaultAsync(cancellationToken);
 
     public static Task<TDestination?> ProjectToFirstOrDefaultAsync<TDestination>(
         this IQueryable source,
         Expression<Func<TDestination, bool>> predicate,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TDestination : class
-        => source.ProjectTo<TDestination>(mapper.ConfigurationProvider).AsNoTracking().FirstOrDefaultAsync(predicate, cancellationToken);
+        => source.ProjectTo<TDestination>(mapper).AsNoTracking().FirstOrDefaultAsync(predicate, cancellationToken);
 
     public static Task ProjectToMergeSelectedIdsAsync<TSource, TDestination>(
         this PaginatedApiResponse<TDestination> response,
         IReadOnlyList<Guid>? selectedIds,
         IQueryable<TSource> sourceQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity
         where TDestination : ForValuesDtoBase
@@ -58,7 +57,7 @@ public static partial class Extensions
         this PaginatedApiResponse<TDestination> response,
         IReadOnlyList<Guid>? selectedIds,
         IQueryable<TSource> sourceQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity

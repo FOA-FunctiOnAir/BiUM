@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 namespace BiApp.Test.Domain.Entities;
 
 [Table("CURRENCY", Schema = "dbo")]
-public partial class Currency : BaseEntity
+public class Currency : BaseEntity
 {
     [Column("NAME")]
     public required string Name { get; set; }

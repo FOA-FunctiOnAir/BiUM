@@ -1,4 +1,4 @@
-using AutoMapper;
+using BiUM.Core.Mapping;
 using Microsoft.EntityFrameworkCore;
 using System;
 using System.Linq;
@@ -12,7 +12,7 @@ public static partial class Extensions
 {
     public static async Task<TDestination> FirstAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TSource : class
         where TDestination : class
@@ -26,7 +26,7 @@ public static partial class Extensions
 
     public static async Task<TDestination> FirstAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default)
         where TSource : class
@@ -43,7 +43,7 @@ public static partial class Extensions
     public static async Task<TDestination> FirstAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, bool>> predicate,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TSource : class
         where TDestination : class
@@ -58,7 +58,7 @@ public static partial class Extensions
     public static async Task<TDestination> FirstAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, bool>> predicate,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default)
         where TSource : class
@@ -74,7 +74,7 @@ public static partial class Extensions
 
     public static async Task<TDestination?> FirstOrDefaultAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TSource : class
         where TDestination : class
@@ -88,7 +88,7 @@ public static partial class Extensions
 
     public static async Task<TDestination?> FirstOrDefaultAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default)
         where TSource : class
@@ -105,7 +105,7 @@ public static partial class Extensions
     public static async Task<TDestination?> FirstOrDefaultAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, bool>> predicate,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TSource : class
         where TDestination : class
@@ -120,7 +120,7 @@ public static partial class Extensions
     public static async Task<TDestination?> FirstOrDefaultAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, bool>> predicate,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default)
         where TSource : class

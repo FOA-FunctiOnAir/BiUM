@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <PackageReference Include="AspNetCore.HealthChecks.UI.Client" />
-    <PackageReference Include="AutoMapper" />
     <PackageReference Include="MagicOnion" />
     <PackageReference Include="MagicOnion.Serialization.MemoryPack" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />

@@ -1,7 +1,6 @@
-using AutoMapper;
 using BiApp.Test2.Domain.Entities;
+using BiUM.Core.Mapping;
 using BiUM.Infrastructure.Common.Models;
-using BiUM.Specialized.Mapping;
 using System;
 using static BiUM.Specialized.Mapping.TranslationMapping;
 

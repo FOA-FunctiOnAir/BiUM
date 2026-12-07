@@ -64,7 +64,7 @@ For definition tables that need no custom logic, a ms registers push sources ins
 - Transactions are grouped by `CorrelationId`; each group is saved in one transaction (`ITransactionalUnitOfWorkRunner`). Entities are taken from the **current** Bolt row (not a snapshot), upserted/deleted by `Id`, parents ordered by `ParentId` when present.
 - Delete transactions act on the **local** rows with those ids (the Bolt row may already be gone for hard-deleted entities): rows that are missing or already deleted locally are skipped, others are removed (soft delete for `IBaseEntity`).
 - Same-data skip also applies here (rows equal to the local row are not updated → no entity events). If the same entity appears in several transactions of one group, the last instance wins.
-- Runs inside `AuditSuppressionScope` (`BiUM.Core.Audit`): `EntitySaveChangesInterceptor` publishes no `AuditLogEvent` for Bolt-applied changes. Entity Created/Updated/Deleted events are still published (consumers rely on them). The ms AutoMapper profile must include the Domain assembly so entity events can be mapped.
+- Runs inside `AuditSuppressionScope` (`BiUM.Core.Audit`): `EntitySaveChangesInterceptor` publishes no `AuditLogEvent` for Bolt-applied changes. Runs inside `EntityEventSuppressionScope` too: no entity Created/Updated/Deleted events are published for Bolt-applied changes.
 - On error a new active `__BOLT_STATUS` row stores the last successful transaction and the error; the next start resumes from there.
 
 ## 5. Large roots

@@ -1,10 +1,15 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="..\..\src\BiUM.Bolt\BiUM.Bolt.csproj" />
+    <ProjectReference Include="..\..\src\BiUM.Mapping.$(BiUMMappingEngine)\BiUM.Mapping.$(BiUMMappingEngine).csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Test.Application\Test.Application.csproj" />
     <ProjectReference Include="..\Test.Contract\Test.Contract.csproj" />
   </ItemGroup>
+
+  <Target Name="ValidateBiUMMappingEngine" BeforeTargets="CollectPackageReferences;ResolveProjectReferences;Build">
+    <Error Condition="'$(BiUMMappingEngine)' != 'AutoMapper' And '$(BiUMMappingEngine)' != 'BiMapper' And '$(BiUMMappingEngine)' != 'Mapster'" Text="BiUMMappingEngine must be AutoMapper, BiMapper or Mapster (Directory.Build.props). Current value: '$(BiUMMappingEngine)'." />
+  </Target>
 </Project>

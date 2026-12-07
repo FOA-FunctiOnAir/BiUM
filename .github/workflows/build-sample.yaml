@@ -60,6 +60,14 @@ jobs:
           dotnet-version: ${{ steps.dotnet_version.outputs.major }}
           dotnet-quality: "ga"
 
+      - name: Authenticate BiUM NuGet Source
+        run: |
+          dotnet nuget update source bium \
+            --username $(echo ${{ github.repository_owner }} | tr '[:upper:]' '[:lower:]') \
+            --password ${{ secrets.SECRET_KEY }} \
+            --store-password-in-clear-text \
+            --configfile ../nuget.config
+
       - name: Build
         run: |
           dotnet build \

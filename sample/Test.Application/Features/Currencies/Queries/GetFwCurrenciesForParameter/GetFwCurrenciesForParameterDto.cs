@@ -1,5 +1,5 @@
-using AutoMapper;
 using BiApp.Test.Domain.Entities;
+using BiUM.Core.Mapping;
 using BiUM.Specialized.Common.Mapper;
 using static BiUM.Specialized.Mapping.TranslationMapping;
 

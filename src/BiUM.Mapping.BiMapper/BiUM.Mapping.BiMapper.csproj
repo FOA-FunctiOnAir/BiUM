@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup Condition="'$(UseLocalBiMapper)' != 'true'">
+    <PackageReference Include="BiUM.BiMapper" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseLocalBiMapper)' == 'true'">
+    <ProjectReference Include="$(LocalBiMapperPath)\src\BiUM.BiMapper\BiUM.BiMapper.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BiUM.Specialized\BiUM.Specialized.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BiUM.Tests" />
+  </ItemGroup>
+</Project>

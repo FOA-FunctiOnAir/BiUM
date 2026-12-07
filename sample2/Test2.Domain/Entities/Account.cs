@@ -1,6 +1,3 @@
-using AutoMapper;
-using BiApp.Test2.Domain.Events;
-using BiUM.Core.MessageBroker;
 using BiUM.Infrastructure.Common.Models;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations.Schema;
@@ -19,25 +16,4 @@ public class Account : BaseEntity
 
     [JsonIgnore]
     public ICollection<AccountTranslation> AccountTranslations { get; set; } = [];
-
-    public override IBaseEvent? AddCreatedEvent(IMapper? mapper, IBaseEvent? baseEvent)
-    {
-        var createdEvent = mapper?.Map<AccountCreatedEvent>(this);
-
-        return base.AddCreatedEvent(mapper, createdEvent);
-    }
-
-    public override IBaseEvent? AddUpdatedEvent(IMapper? mapper, IBaseEvent? baseEvent)
-    {
-        var createdEvent = mapper?.Map<AccountUpdatedEvent>(this);
-
-        return base.AddUpdatedEvent(mapper, createdEvent);
-    }
-
-    public override IBaseEvent? AddDeletedEvent(IMapper? mapper, IBaseEvent? baseEvent)
-    {
-        var createdEvent = mapper?.Map<AccountDeletedEvent>(this);
-
-        return base.AddDeletedEvent(mapper, createdEvent);
-    }
 }

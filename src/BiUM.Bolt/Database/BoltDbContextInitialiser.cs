@@ -3,6 +3,7 @@ using BiUM.Core.Audit;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Common.Utils;
 using BiUM.Core.Database;
+using BiUM.Core.MessageBroker.EntityEvents;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Database;
 using Microsoft.EntityFrameworkCore;
@@ -59,6 +60,7 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
         }
 
         using var auditSuppression = AuditSuppressionScope.Begin();
+        using var entityEventSuppression = EntityEventSuppressionScope.Begin();
 
         BoltStatus? boltStatus = null;
         BoltTransaction? lastTransaction = null;

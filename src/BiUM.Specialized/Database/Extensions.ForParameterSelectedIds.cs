@@ -1,5 +1,5 @@
-using AutoMapper;
 using BiUM.Contract.Models.Api;
+using BiUM.Core.Mapping;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Common.Mapper;
 using System;
@@ -61,7 +61,7 @@ public static partial class Extensions
         this PaginatedApiResponse<TDestination> response,
         IReadOnlyList<Guid>? selectedIds,
         IQueryable<TSource> sourceQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity
         where TDestination : ForValuesDtoBase
@@ -78,7 +78,7 @@ public static partial class Extensions
         this PaginatedApiResponse<TDestination> response,
         IReadOnlyList<Guid>? selectedIds,
         IQueryable<TSource> sourceQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity

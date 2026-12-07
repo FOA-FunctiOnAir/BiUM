@@ -1,6 +1,6 @@
-using AutoMapper;
 using BiUM.Contract.Models.Api;
 using BiUM.Contract.Models.MessageBroker;
+using BiUM.Core.Mapping;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Common.Mapper;
 using Microsoft.EntityFrameworkCore;
@@ -20,7 +20,7 @@ public static partial class Extensions
         IReadOnlyList<Guid>? selectedIds,
         IReadOnlyList<Guid>? excludedIds,
         IBaseQuery baseQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity
         where TDestination : ForValuesDtoBase
@@ -39,7 +39,7 @@ public static partial class Extensions
         IReadOnlyList<Guid>? selectedIds,
         IReadOnlyList<Guid>? excludedIds,
         IBaseQuery baseQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity
@@ -60,7 +60,7 @@ public static partial class Extensions
         IReadOnlyList<Guid>? excludedIds,
         int? pageStart,
         int? pageSize,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity
         where TDestination : ForValuesDtoBase
@@ -77,7 +77,7 @@ public static partial class Extensions
         IReadOnlyList<Guid>? excludedIds,
         int? pageStart,
         int? pageSize,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity
@@ -95,7 +95,7 @@ public static partial class Extensions
         IReadOnlyList<Guid>? selectedIds,
         IReadOnlyList<Guid>? excludedIds,
         IBaseQuery baseQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity
         where TDestination : ForValuesDtoBase
@@ -111,7 +111,7 @@ public static partial class Extensions
         IReadOnlyList<Guid>? selectedIds,
         IReadOnlyList<Guid>? excludedIds,
         IBaseQuery baseQuery,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity
@@ -130,7 +130,7 @@ public static partial class Extensions
         IReadOnlyList<Guid>? excludedIds,
         int? pageStart,
         int? pageSize,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity
         where TDestination : ForValuesDtoBase
@@ -147,7 +147,7 @@ public static partial class Extensions
         IReadOnlyList<Guid>? excludedIds,
         int? pageStart,
         int? pageSize,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default)
         where TSource : class, IEntity

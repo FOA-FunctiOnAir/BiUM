@@ -1,9 +1,9 @@
-using AutoMapper;
 using BiUM.Contract.Models;
 using BiUM.Core.Audit;
 using BiUM.Core.Authorization;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.MessageBroker;
+using BiUM.Core.MessageBroker.EntityEvents;
 using BiUM.Core.MessageBroker.Events;
 using BiUM.Core.MessageBroker.RabbitMQ;
 using BiUM.Infrastructure.Common.Models;
@@ -33,7 +33,6 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
     private readonly IDateTimeService _dateTimeService;
     private readonly IServiceProvider _serviceProvider;
     private readonly IRabbitMQClient? _rabbitMQClient;
-    private readonly IMapper? _mapper;
     private readonly BiAppOptions? _biAppOptions;
     private readonly IHttpContextAccessor? _httpContextAccessor;
     private readonly EntityChangeEventOptions _entityChangeEventOptions;
@@ -55,7 +54,6 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
         IDateTimeService dateTimeService,
         IServiceProvider serviceProvider,
         IRabbitMQClient? rabbitMQClient = null,
-        IMapper? mapper = null,
         IOptions<BiAppOptions>? biAppOptions = null,
         IHttpContextAccessor? httpContextAccessor = null,
         ILogger<EntitySaveChangesInterceptor>? logger = null,
@@ -65,7 +63,6 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
         _dateTimeService = dateTimeService;
         _serviceProvider = serviceProvider;
         _rabbitMQClient = rabbitMQClient;
-        _mapper = mapper;
         _biAppOptions = biAppOptions?.Value;
         _httpContextAccessor = httpContextAccessor;
         _entityChangeEventOptions = entityChangeEventOptions?.Value ?? new EntityChangeEventOptions();
@@ -427,25 +424,30 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
 
     private void CollectEntityEvents(EntityEntry<IBaseEntity> entry, EntityState effectiveState, bool ownedChanged)
     {
-        IBaseEvent? baseEvent = null;
-
-        if (effectiveState == EntityState.Added)
+        if (EntityEventSuppressionScope.IsSuppressed)
         {
-            baseEvent = entry.Entity.AddCreatedEvent(_mapper, null);
-        }
-        else if (effectiveState == EntityState.Deleted)
-        {
-            baseEvent = entry.Entity.AddDeletedEvent(_mapper, null);
-        }
-        else if (effectiveState == EntityState.Modified || ownedChanged)
-        {
-            baseEvent = entry.Entity.AddUpdatedEvent(_mapper, null);
+            return;
         }
 
-        if (baseEvent is BaseEvent concreteEvent)
+        var kind = effectiveState switch
         {
-            _entityEventBuffer.Add(concreteEvent);
+            EntityState.Added => EntityEventKinds.Created,
+            EntityState.Deleted => EntityEventKinds.Deleted,
+            EntityState.Modified => EntityEventKinds.Updated,
+            _ => ownedChanged ? EntityEventKinds.Updated : EntityEventKinds.None
+        };
+
+        if (kind == EntityEventKinds.None)
+        {
+            return;
         }
+
+        if ((EntityEventFactory.GetEnabledKinds(entry.Entity.GetType()) & kind) == 0)
+        {
+            return;
+        }
+
+        _entityEventBuffer.Add(EntityEventFactory.Create(entry, kind, _biAppOptions?.Domain ?? string.Empty));
     }
 
     private void CollectAuditEntries(DbContext? dbContext, List<EntityEntry<IBaseEntity>>? precomputedEntries = null)

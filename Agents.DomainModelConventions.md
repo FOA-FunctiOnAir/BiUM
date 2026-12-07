@@ -106,40 +106,23 @@ Fallback resolution order at runtime (see `TranslationService.GetTranslation`):
 
 ---
 
-## 6. Entity lifecycle events — every entity defines Created / Updated / Deleted
+## 6. Entity lifecycle events — produced automatically by BiUM
 
-Every entity in a **BiApp.\*** service defines its three lifecycle events and returns them from `BaseEntity`'s virtual hooks. `EntitySaveChangesInterceptor` calls `AddCreatedEvent` / `AddUpdatedEvent` / `AddDeletedEvent` through `IBaseEntity` on every `SaveChanges` (soft delete counts as delete) and publishes the result after commit.
+Every entity deriving from `BaseEntity` / `TenantBaseEntity` publishes Created / Updated / Deleted events **without any code in the service**. `EntitySaveChangesInterceptor` builds one `EntityEvent` per change (soft delete counts as delete) and publishes it after commit to `{domain}.entity.{entity_snake}.{kind}`. Details, payload and consumer API: [Agents.MessageBroker.md](Agents.MessageBroker.md) §4.3.
 
-**Event classes** (`<Service>.Domain/Events/<Entity>CreatedEvent.cs`, `…UpdatedEvent.cs`, `…DeletedEvent.cs`, one type per file):
-
-```csharp
-[Event]
-[MemoryPackable]
-public partial class ApplicationCreatedEvent : TenantBaseEntityEvent, IMapFrom<Application>
-{
-}
-```
-
-- Base: `TenantBaseEntityEvent` for `TenantBaseEntity`, `BaseEntityEvent` for `BaseEntity`. `Id` carries the entity id (mapped from the entity).
-- `[Event]` with an empty `Exchange` (broadcast from the owning service), `[MemoryPackable]` and `partial` are all required; RabbitMQ messages are MemoryPack-serialised (see [Agents.MessageBroker.md](Agents.MessageBroker.md)).
-- Add properties only for fields consumers need; an empty body is valid.
-- Scope: entities deriving from `BaseEntity` / `TenantBaseEntity`. Translation rows (`TranslationBaseEntity`) are not `IBaseEntity` and get no lifecycle events.
-- The fanout exchange name comes from the event type name (`{domain}.{entity}_{kind}_event`). If the service already publishes a hand-written event with the same name (other consumers depend on its schema), do not add the generic one for that kind; keep the existing event (e.g. BiApp.Configuration `AccessPointDeletedEvent`, consumed by Bpmn).
-
-**Entity hooks** — `override`, never `new` (a `new` method hides the hook and is never called through `IBaseEntity`, so no event is produced):
+- **Do not** write `<Entity>CreatedEvent` / `…UpdatedEvent` / `…DeletedEvent` classes or override `AddCreatedEvent` / `AddUpdatedEvent` / `AddDeletedEvent` (the hooks no longer exist; entities do not know the mapper).
+- Restrict or disable with one attribute on the entity:
 
 ```csharp
-public override IBaseEvent? AddCreatedEvent(IMapper? mapper, IBaseEvent? baseEvent)
-{
-    var createdEvent = mapper?.Map<ApplicationCreatedEvent>(this);
-
-    return base.AddCreatedEvent(mapper, createdEvent);
-}
+[EntityEvents(EntityEventKinds.None)]                               // no events (logs, sessions, metrics)
+[EntityEvents(EntityEventKinds.Created | EntityEventKinds.Deleted)] // no Updated event
 ```
 
-Same shape for `AddUpdatedEvent` (`…UpdatedEvent`) and `AddDeletedEvent` (`…DeletedEvent`). Reference implementation: BiApp.Configuration `Configuration.Domain/Entities/Application.cs` + `Configuration.Domain/Events/Application*Event.cs`.
-
-**Legacy to fix when touched:** Generator-era `*.g.cs` entity files with `public new IBaseEvent? Add…Event(…) => CreateEvent<…>(mapper)` and event classes without `[MemoryPackable] partial` produce no events. When editing such a service, convert them to the pattern above (and merge/remove the `*.g.cs` files — no `*.g.cs` in services).
+- The payload carries every mapped scalar column by name. Excluded automatically: navigations/collections, `byte[]`, `[EncryptedData]`, `[BoltLocal]`. Add a computed value with `[NotMapped] [EventField]`.
+- Consumers declare their own model with `[EntityEventSource("<domain>", "<Entity>")]` containing only the fields they need, and implement `IEntityEventHandler<TModel>` (or the single-kind interfaces). No copied event classes, field order does not matter.
+- Translation rows (`TranslationBaseEntity`) are not `IBaseEntity` and get no lifecycle events. BiUM's own tables never publish.
+- No events during Bolt equalize or `SyncDatabase` seeding (`EntityEventSuppressionScope`).
+- Special cases (different payload, targeted receiver) keep a hand-written `[Event] [MemoryPackable] partial` class published explicitly (e.g. BiApp.Configuration `AccessPointDeletedEvent` consumed by Bpmn).
 
 ---
 

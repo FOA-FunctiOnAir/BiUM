@@ -1,7 +1,7 @@
-using AutoMapper;
 using BiUM.Contract.Models;
 using BiUM.Core.Authorization;
 using BiUM.Core.Common.Configs;
+using BiUM.Core.Mapping;
 using BiUM.Specialized.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -17,7 +17,7 @@ public abstract partial class SpecializedBase
     protected CorrelationContext CorrelationContext => _correlationContextProvider.Get() ?? CorrelationContext.Empty;
     protected ITranslationService TranslationService { get; }
     protected ILogger<SpecializedBase> Logger { get; }
-    protected IMapper Mapper { get; }
+    protected IObjectMapper Mapper { get; }
 
     protected BiAppOptions BiAppOptions { get; }
 
@@ -26,7 +26,7 @@ public abstract partial class SpecializedBase
         _correlationContextProvider = serviceProvider.GetRequiredService<ICorrelationContextProvider>();
         TranslationService = serviceProvider.GetRequiredService<ITranslationService>();
         Logger = serviceProvider.GetRequiredService<ILogger<SpecializedBase>>();
-        Mapper = serviceProvider.GetRequiredService<IMapper>();
+        Mapper = serviceProvider.GetRequiredService<IObjectMapper>();
         BiAppOptions = serviceProvider.GetRequiredService<IOptions<BiAppOptions>>().Value;
     }
 }

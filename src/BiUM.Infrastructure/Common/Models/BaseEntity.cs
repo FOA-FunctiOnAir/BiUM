@@ -5,7 +5,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace BiUM.Infrastructure.Common.Models;
 
-public partial class BaseEntity : BaseAuditableEntity, IBaseEntity
+public class BaseEntity : BaseAuditableEntity, IBaseEntity
 {
     [Required]
     [Column("ID", Order = 1)]

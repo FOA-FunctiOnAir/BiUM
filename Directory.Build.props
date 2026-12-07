@@ -9,5 +9,8 @@
 
     <IsPackable>false</IsPackable>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+
+    <UseLocalBiMapper>false</UseLocalBiMapper>
+    <LocalBiMapperPath>$(MSBuildThisFileDirectory)..\BiUM.BiMapper</LocalBiMapperPath>
   </PropertyGroup>
 </Project>

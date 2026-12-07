@@ -4,5 +4,7 @@
   <PropertyGroup>
     <AssemblyName>BiApp.$(MSBuildProjectName)</AssemblyName>
     <RootNamespace>BiApp.$(MSBuildProjectName)</RootNamespace>
+
+    <BiUMMappingEngine>BiMapper</BiUMMappingEngine>
   </PropertyGroup>
 </Project>

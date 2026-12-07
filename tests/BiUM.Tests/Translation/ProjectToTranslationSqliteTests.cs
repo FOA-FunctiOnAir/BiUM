@@ -1,4 +1,3 @@
-using AutoMapper;
 using BiApp.Test.Application.Features.Currencies.Queries.GetFwCurrenciesForNames;
 using BiApp.Test.Domain.Entities;
 using BiApp.Test.Infrastructure.Persistence;
@@ -8,13 +7,11 @@ using BiUM.Core.Common.Configs;
 using BiUM.Infrastructure.Common.Services;
 using BiUM.Specialized.Database;
 using BiUM.Specialized.Interceptors;
-using BiUM.Specialized.Mapping;
 using BiUM.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
@@ -29,7 +26,6 @@ public sealed class ProjectToTranslationSqliteTests : IDisposable
 
     private readonly SqliteConnection _connection;
     private readonly ServiceProvider _sp;
-    private readonly IMapper _mapper;
 
     public ProjectToTranslationSqliteTests()
     {
@@ -70,11 +66,6 @@ public sealed class ProjectToTranslationSqliteTests : IDisposable
 
         _sp = services.BuildServiceProvider();
 
-        var mapperConfig = new MapperConfiguration(
-            cfg => cfg.AddProfile(new MappingProfile(typeof(GetFwCurrenciesForNamesDto).Assembly)),
-            NullLoggerFactory.Instance);
-        _mapper = mapperConfig.CreateMapper();
-
         using var scope = _sp.CreateScope();
         var ctx = scope.ServiceProvider.GetRequiredService<TestDbContext>();
         ctx.Database.EnsureCreated();
@@ -112,35 +103,44 @@ public sealed class ProjectToTranslationSqliteTests : IDisposable
         ctx.SaveChanges();
     }
 
-    [Fact]
-    public async Task ToListAsync_with_languageId_returns_correct_translation()
+    [Theory]
+    [MemberData(nameof(TestMappers.Engines), MemberType = typeof(TestMappers))]
+    public async Task ToListAsync_with_languageId_returns_correct_translation(string engine)
     {
+        var mapper = TestMappers.Create(engine, typeof(GetFwCurrenciesForNamesDto).Assembly);
+
         using var scope = _sp.CreateScope();
         var ctx = scope.ServiceProvider.GetRequiredService<TestDbContext>();
 
         var result = await ctx.Currencies
-            .ToListAsync<Currency, GetFwCurrenciesForNamesDto>(_mapper, LanguageTr, CancellationToken.None);
+            .ToListAsync<Currency, GetFwCurrenciesForNamesDto>(mapper, LanguageTr, CancellationToken.None);
 
         result.Should().HaveCount(1);
         result[0].Name.Should().Be("Amerikan Doları");
     }
 
-    [Fact]
-    public async Task ToListAsync_switches_to_different_language()
+    [Theory]
+    [MemberData(nameof(TestMappers.Engines), MemberType = typeof(TestMappers))]
+    public async Task ToListAsync_switches_to_different_language(string engine)
     {
+        var mapper = TestMappers.Create(engine, typeof(GetFwCurrenciesForNamesDto).Assembly);
+
         using var scope = _sp.CreateScope();
         var ctx = scope.ServiceProvider.GetRequiredService<TestDbContext>();
 
         var result = await ctx.Currencies
-            .ToListAsync<Currency, GetFwCurrenciesForNamesDto>(_mapper, LanguageEn, CancellationToken.None);
+            .ToListAsync<Currency, GetFwCurrenciesForNamesDto>(mapper, LanguageEn, CancellationToken.None);
 
         result.Should().HaveCount(1);
         result[0].Name.Should().Be("US Dollar");
     }
 
-    [Fact]
-    public async Task ToListAsync_without_explicit_languageId_uses_correlation_context_language()
+    [Theory]
+    [MemberData(nameof(TestMappers.Engines), MemberType = typeof(TestMappers))]
+    public async Task ToListAsync_without_explicit_languageId_uses_correlation_context_language(string engine)
     {
+        var mapper = TestMappers.Create(engine, typeof(GetFwCurrenciesForNamesDto).Assembly);
+
         using var scope = _sp.CreateScope();
         var ctx = scope.ServiceProvider.GetRequiredService<TestDbContext>();
         var accessor = scope.ServiceProvider.GetRequiredService<ICorrelationContextAccessor>();
@@ -152,22 +152,25 @@ public sealed class ProjectToTranslationSqliteTests : IDisposable
         };
 
         var result = await ctx.Currencies
-            .ToListAsync<Currency, GetFwCurrenciesForNamesDto>(_mapper, CancellationToken.None);
+            .ToListAsync<Currency, GetFwCurrenciesForNamesDto>(mapper, CancellationToken.None);
 
         result.Should().HaveCount(1);
         result[0].Name.Should().Be("Amerikan Doları");
     }
 
-    [Fact]
-    public async Task FirstOrDefaultAsync_with_languageId_returns_correct_translation()
+    [Theory]
+    [MemberData(nameof(TestMappers.Engines), MemberType = typeof(TestMappers))]
+    public async Task FirstOrDefaultAsync_with_languageId_returns_correct_translation(string engine)
     {
+        var mapper = TestMappers.Create(engine, typeof(GetFwCurrenciesForNamesDto).Assembly);
+
         using var scope = _sp.CreateScope();
         var ctx = scope.ServiceProvider.GetRequiredService<TestDbContext>();
 
         var result = await ctx.Currencies
             .FirstOrDefaultAsync<Currency, GetFwCurrenciesForNamesDto>(
                 c => c.Id == CurrencyId,
-                _mapper,
+                mapper,
                 LanguageTr,
                 CancellationToken.None);
 
@@ -175,16 +178,19 @@ public sealed class ProjectToTranslationSqliteTests : IDisposable
         result!.Name.Should().Be("Amerikan Doları");
     }
 
-    [Fact]
-    public async Task ToPaginatedListAsync_with_languageId_returns_correct_translation()
+    [Theory]
+    [MemberData(nameof(TestMappers.Engines), MemberType = typeof(TestMappers))]
+    public async Task ToPaginatedListAsync_with_languageId_returns_correct_translation(string engine)
     {
+        var mapper = TestMappers.Create(engine, typeof(GetFwCurrenciesForNamesDto).Assembly);
+
         using var scope = _sp.CreateScope();
         var ctx = scope.ServiceProvider.GetRequiredService<TestDbContext>();
 
         var result = await ctx.Currencies
             .ToPaginatedListAsync<Currency, GetFwCurrenciesForNamesDto>(
                 PaginationQuery.ToPageBaseQuery(0, 10, "Id"),
-                _mapper,
+                mapper,
                 LanguageTr,
                 CancellationToken.None);
 
@@ -192,16 +198,19 @@ public sealed class ProjectToTranslationSqliteTests : IDisposable
         result.Value[0].Name.Should().Be("Amerikan Doları");
     }
 
-    [Fact]
-    public async Task ToPaginatedListAsync_without_sortBy_orders_on_source_entity()
+    [Theory]
+    [MemberData(nameof(TestMappers.Engines), MemberType = typeof(TestMappers))]
+    public async Task ToPaginatedListAsync_without_sortBy_orders_on_source_entity(string engine)
     {
+        var mapper = TestMappers.Create(engine, typeof(GetFwCurrenciesForNamesDto).Assembly);
+
         using var scope = _sp.CreateScope();
         var ctx = scope.ServiceProvider.GetRequiredService<TestDbContext>();
 
         var result = await ctx.Currencies
             .ToPaginatedListAsync<Currency, GetFwCurrenciesForNamesDto>(
                 PaginationQuery.ToPageBaseQuery(0, 10),
-                _mapper,
+                mapper,
                 LanguageTr,
                 CancellationToken.None);
 
@@ -209,16 +218,19 @@ public sealed class ProjectToTranslationSqliteTests : IDisposable
         result.Value[0].Name.Should().Be("Amerikan Doları");
     }
 
-    [Fact]
-    public async Task WhereToListAsync_with_languageId_returns_correct_translation()
+    [Theory]
+    [MemberData(nameof(TestMappers.Engines), MemberType = typeof(TestMappers))]
+    public async Task WhereToListAsync_with_languageId_returns_correct_translation(string engine)
     {
+        var mapper = TestMappers.Create(engine, typeof(GetFwCurrenciesForNamesDto).Assembly);
+
         using var scope = _sp.CreateScope();
         var ctx = scope.ServiceProvider.GetRequiredService<TestDbContext>();
 
         var result = await ctx.Currencies
             .WhereToListAsync<Currency, GetFwCurrenciesForNamesDto>(
                 c => c.Active,
-                _mapper,
+                mapper,
                 LanguageTr,
                 CancellationToken.None);
 

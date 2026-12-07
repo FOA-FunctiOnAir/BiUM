@@ -1,4 +1,4 @@
-using BiUM.Specialized.Mapping;
+using BiUM.Core.Mapping;
 using System;
 
 namespace BiUM.Specialized.Common.Mapper;

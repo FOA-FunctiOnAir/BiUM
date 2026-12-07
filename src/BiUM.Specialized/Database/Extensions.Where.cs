@@ -1,4 +1,4 @@
-using AutoMapper;
+using BiUM.Core.Mapping;
 using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
@@ -42,7 +42,7 @@ public static partial class Extensions
     public static async Task<List<TDestination>> WhereToListAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, bool>> predicate,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default
     )
         where TSource : class
@@ -58,7 +58,7 @@ public static partial class Extensions
     public static async Task<List<TDestination>> WhereToListAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, bool>> predicate,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default
     )
@@ -76,7 +76,7 @@ public static partial class Extensions
     public static async Task<List<TDestination>> WhereToListAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, int, bool>> predicate,
-        IMapper mapper,
+        IObjectMapper mapper,
         CancellationToken cancellationToken = default
     )
         where TSource : class
@@ -92,7 +92,7 @@ public static partial class Extensions
     public static async Task<List<TDestination>> WhereToListAsync<TSource, TDestination>(
         this IQueryable<TSource> queryable,
         Expression<Func<TSource, int, bool>> predicate,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid languageId,
         CancellationToken cancellationToken = default
     )

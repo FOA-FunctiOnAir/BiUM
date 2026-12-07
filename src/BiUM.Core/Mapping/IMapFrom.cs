@@ -1,6 +1,4 @@
-using AutoMapper;
-
-namespace BiUM.Specialized.Mapping;
+namespace BiUM.Core.Mapping;
 
 public interface IMapFrom<T>
 {

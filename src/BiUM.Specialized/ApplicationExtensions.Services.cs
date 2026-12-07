@@ -1,4 +1,3 @@
-using AutoMapper.Internal;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Compensation;
 using BiUM.Core.Database;
@@ -105,7 +104,7 @@ public static partial class ApplicationExtensions
     {
         var assembly = typeof(TMarker).Assembly;
 
-        services.AddAutoMapper(cfg => cfg.Internal().MethodMappingEnabled = false, assembly);
+        services.AddBiUMMapping(assembly);
         services.AddValidatorsFromAssembly(assembly);
         services.AddMediatR(config =>
         {

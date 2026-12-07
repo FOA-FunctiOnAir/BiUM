@@ -1,6 +1,6 @@
 using BiApp.Test.Domain.Entities;
+using BiUM.Core.Mapping;
 using BiUM.Specialized.Common.Models;
-using BiUM.Specialized.Mapping;
 
 namespace BiApp.Test.Application.Dtos;
 

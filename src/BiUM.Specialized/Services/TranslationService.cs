@@ -1,4 +1,3 @@
-using AutoMapper;
 using BiUM.Contract.Enums;
 using BiUM.Contract.Models;
 using BiUM.Contract.Models.Api;
@@ -6,6 +5,7 @@ using BiUM.Core.Authorization;
 using BiUM.Core.Caching.InMemory;
 using BiUM.Core.Caching.Redis;
 using BiUM.Core.Common.Configs;
+using BiUM.Core.Mapping;
 using BiUM.Specialized.Database;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -19,7 +19,7 @@ public sealed partial class TranslationService : ITranslationService
 {
     private readonly IDbContext _baseContext;
 
-    private readonly IMapper _mapper;
+    private readonly IObjectMapper _mapper;
     private readonly CorrelationContext _correlationContext;
     private readonly BiAppOptions _biAppOptions;
     private readonly IRedisClient? _redisClient;
@@ -34,7 +34,7 @@ public sealed partial class TranslationService : ITranslationService
 
         var correlationContextProvider = serviceProvider.GetRequiredService<ICorrelationContextProvider>();
 
-        _mapper = serviceProvider.GetRequiredService<IMapper>();
+        _mapper = serviceProvider.GetRequiredService<IObjectMapper>();
         _correlationContext = correlationContextProvider.Get() ?? CorrelationContext.Empty;
         _biAppOptions = serviceProvider.GetRequiredService<IOptions<BiAppOptions>>().Value;
         _redisClient = serviceProvider.GetService<IRedisClient>();

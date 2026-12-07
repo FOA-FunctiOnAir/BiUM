@@ -1,6 +1,7 @@
 using BiUM.Core.Authorization;
 using BiUM.Core.Database;
 using BiUM.Core.Locking;
+using BiUM.Core.MessageBroker.EntityEvents;
 using BiUM.Specialized.Database;
 using BiUM.Specialized.Middlewares;
 using Microsoft.AspNetCore.Builder;
@@ -47,6 +48,8 @@ public static partial class ApplicationExtensions
         return serviceProvider.GetService<IDistributedLock>()
             .RunExclusiveAsync(StartupLocks.Seed, StartupLocks.Timeout, () => runner.RunAsync(async () =>
             {
+                using var entityEventSuppression = EntityEventSuppressionScope.Begin();
+
                 await initialiser.SeedAsync();
 
                 if (dbContext is not null)

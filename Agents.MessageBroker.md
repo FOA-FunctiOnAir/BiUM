@@ -149,7 +149,7 @@ Hedef mikroserviste tüketim: ilgili event tipinde **`[Event]` boş**, **`StartC
 - **Oturum yoksa ve ambient `AfterCommitEventScope.Current` varsa**: olay bellekteki kapsama eklenir; kapsamın sahibi commit sonrası yayınlar, rollback/hata olursa atar.
 - **Kapsam yoksa**: anında yayın.
 - Kapsamın sahipleri: `RequestTransactionMiddleware` (HTTP mutasyonları) ve `TransactionalUnitOfWorkRunner` (RabbitMQ handler, MagicOnion, seed). Kapsam `AsyncLocal` ile alt çağrılara akar; iç içe çağrıda (`BeginOwned()` → `null`) dış kapsam kullanılır. Yayın `AfterCommitEventDispatcher.FlushAsync` ile yapılır (hata loglanır, istek etkilenmez).
-- `EntitySaveChangesInterceptor` entity olaylarını (`AddCreated/Updated/DeletedEvent`), `AuditLogEvent`'i ve `EntityChangesCommittedEvent`'i kapsam varsa kapsama bırakır; kapsam yoksa eskisi gibi `SavedChanges` anında yayınlar. Rollback edilen isteklerin olayları ve audit kayıtları artık yayınlanmaz.
+- `EntitySaveChangesInterceptor` standart entity olaylarını (`EntityEvent`, §4.3), `AuditLogEvent`'i ve `EntityChangesCommittedEvent`'i kapsam varsa kapsama bırakır; kapsam yoksa eskisi gibi `SavedChanges` anında yayınlar. Rollback edilen isteklerin olayları ve audit kayıtları artık yayınlanmaz.
 - **Commit sonrası aksiyon**: `AfterCommitEventScope.RunAfterCommitAsync(Func<Task>)` kapsam varsa aksiyonu kuyruğa alır (`EnqueueAction` / `DrainActions`), yoksa hemen çalıştırır. `AfterCommitEventDispatcher.FlushAsync` olaylardan sonra aksiyonları çalıştırır (hata loglanır); rollback'te `Discard` aksiyonları da atar. Örnek: Bolt'a silme yazımı ([Agents.Bolt.md](Agents.Bolt.md) §2).
 - Bellek kuyruğu kalıcı değildir: commit ile yayın arasında süreç düşerse olay kaybolur (knowledge senkronunda gece tam senkron bu boşluğu kapatır).
 
@@ -158,6 +158,42 @@ Hedef mikroserviste tüketim: ilgili event tipinde **`[Event]` boş**, **`StartC
 - `[Event(Exchange = "aiassistant")]` (Seçenek 3, tüketici AiAssistant). Commit edilen transaction başına **tek** mesaj: `Domain` (`BiAppOptions.Domain`), `TenantId`, `Changes[{ Table, Operation (Created/Updated/Deleted), Ids[] }]`. Tablo adı EF metadata'sından (`GetTableName()`); soft delete `Deleted` olarak gelir. Çeviri tabloları (`ITranslationBaseEntity`, ör. `FIELD_TRANSLATION`) her zaman `Updated` ve **`Ids` = ana kaydın `RECORD_ID`'si** ile gelir (çevirinin kendi Id'si değil).
 - Yapılandırma: `EntityChangeEvents:Enable` (varsayılan `true`), `EntityChangeEvents:ExcludedTables` (yüksek frekanslı tablolar). `__PENDING_EVENT` her zaman hariç.
 - EF dışı yazımlar (`INativeDatabase`, SQL script) olay üretmez.
+
+## 4.3. Standart entity olayları (`EntityEvent`)
+
+Her `BaseEntity` / `TenantBaseEntity` için Created / Updated / Deleted olayları **BiUM tarafından otomatik** üretilir; ms'lerde event sınıfı veya entity override'ı yazılmaz.
+
+**Üretim (`EntitySaveChangesInterceptor` → `EntityEventFactory`):**
+- Tek tip `EntityEvent` (`BiUM.Core.MessageBroker.EntityEvents`, MemoryPack): ortak alanlar (`Id`, `Active`, `Deleted`, `CorrelationId`, `Created…`, `Updated…`, `Test`, `TenantId`), `Domain` (`BiAppOptions.Domain`), `Entity` (CLR tip adı), `Kind` (`Created` / `Updated` / `Deleted`; soft delete = `Deleted`), `ChangedFields` (yalnız Updated; `CorrelationId`/`Updated*` hariç), `Fields` (JSON, alan adı → değer).
+- `Fields`: EF'in eşlediği skaler alanlar + `[EventField]` ile işaretli hesaplanan property'ler. Hariç: navigation/koleksiyon, `byte[]`, `[EncryptedData]`, `[BoltLocal]`, shadow property.
+- `[EntityEvents(EntityEventKinds…)]` (entity sınıfında): `None`, `Created`, `Updated`, `Deleted` birleşimi; attribute yoksa üçü de. BiUM'un kendi tabloları (BiUM.Core/Infrastructure/Specialized/Bolt) hiç event atmaz.
+- `EntityEventSuppressionScope`: Bolt `EqualizeAsync` ve `SyncDatabase` seed sırasında açıktır; bu sürede event üretilmez.
+- Yayın: commit sonrası (§4.1.1), **fanout** `{publisherDomain}.entity.{entity_snake}.{created|updated|deleted}` (`EntityEventNames.GetMessageKey`). Eski elle yazılmış `{domain}.{x}_event` exchange'leriyle çakışmaz.
+
+**Tüketim:**
+
+```csharp
+[EntityEventSource("customers", "Customer")]
+public class CustomerEventModel
+{
+    public string Name { get; set; } = string.Empty;
+}
+
+public class CustomerEventHandler : IEntityEventHandler<CustomerEventModel>
+{
+    public Task CreatedAsync(EntityEventContext<CustomerEventModel> context, CancellationToken cancellationToken) { … }
+    public Task UpdatedAsync(EntityEventContext<CustomerEventModel> context, CancellationToken cancellationToken) { … }
+    public Task DeletedAsync(EntityEventContext<CustomerEventModel> context, CancellationToken cancellationToken) { … }
+}
+```
+
+- Tek tür için `IEntityCreatedHandler<T>` / `IEntityUpdatedHandler<T>` / `IEntityDeletedHandler<T>`; yalnız uygulanan türlerin kuyrukları açılır.
+- Model, dinleyen ms'in kendi sınıfıdır ve yalnız gereken alanları içerir; `Fields` alan adıyla (büyük/küçük harf duyarsız) bağlanır, fazla alan atlanır, eksik alan varsayılan kalır. Mesajda hiç gelmeyen model alanı için bir kez uyarı loglanır.
+- `EntityEventContext<T>`: `Data`, ortak alanlar, `Kind`, `ChangedFields`, `IsChanged(name)`, ham `Fields` (`JsonElement`).
+- Kuyruk: `{subscriberDomain}.{sourceDomain}.entity.{entity_snake}.{kind}`; `[EntityEventSource(ConsumerConcurrency = N)]`. Handler `ITransactionalUnitOfWorkRunner` içinde çalışır; retry/DLX diğer olaylarla aynı.
+- Tarama/kayıt: `RabbitMQUtils.GetAllEntityEventSubscriptions`, `AddRabbitMQEventHandlers` (handler scoped), `RabbitMQListenerService` → `IRabbitMQClient.StartConsumingEntityEventsAsync`.
+
+Özel durumlar (farklı içerik, farklı alıcı) için elle yazılmış `[Event]` sınıfı + `IEventHandler<T>` yolu değişmeden kullanılır (ör. Configuration `AccessPointDeletedEvent` → Bpmn).
 
 ## 4.2. Tüketici eşzamanlılığı (`ConsumerConcurrency`)
 
@@ -178,6 +214,7 @@ Hedef mikroserviste tüketim: ilgili event tipinde **`[Event]` boş**, **`StartC
 ## 7. Çekirdek olay türleri
 
 - `BiUM.Core/MessageBroker/`: `IBaseEvent`, `BaseEvent`, `EventAttribute`, `TenantBaseEntityEvent`, örnek olaylar (`Events/` altı).
+- `BiUM.Core/MessageBroker/EntityEvents/`: `EntityEvent`, `EntityEventKinds`, `EntityEventsAttribute`, `EventFieldAttribute`, `EntityEventSourceAttribute`, `IEntityEventHandler<T>` (+ tek tür arayüzleri), `EntityEventContext<T>`, `EntityEventSuppressionScope`, `EntityEventNames`, `EntityEventSubscription` (§4.3).
 
 ## 8. AI ajanları için
 

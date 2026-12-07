@@ -1,9 +1,10 @@
-using AutoMapper;
 using BiUM.Contract.Models.Api;
 using BiUM.Core.Authorization;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.HttpClients;
+using BiUM.Core.Mapping;
 using BiUM.Infrastructure.Common.Services;
+using BiUM.Mapping.AutoMapper;
 using BiUM.Specialized.Common;
 using BiUM.Specialized.Database;
 using BiUM.Specialized.Interceptors;
@@ -122,11 +123,7 @@ public static class BiUMServiceFactory
 
         services.AddSingleton<ILogger<SpecializedBase>>(_ => NullLogger<SpecializedBase>.Instance);
 
-        var mapperConfig = new MapperConfiguration(cfg =>
-        {
-            cfg.AddProfile<MappingProfile>();
-        }, NullLoggerFactory.Instance);
-        services.AddSingleton<IMapper>(mapperConfig.CreateMapper());
+        services.AddSingleton<IObjectMapper>(AutoMapperMappingEngine.CreateMapper(new MappingProfile().TypeMaps));
 
         var httpMock = new Mock<IHttpClientsService>();
         httpMock

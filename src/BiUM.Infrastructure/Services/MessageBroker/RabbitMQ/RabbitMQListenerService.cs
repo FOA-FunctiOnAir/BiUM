@@ -60,6 +60,34 @@ internal sealed class RabbitMQListenerService : BackgroundService
             }
         }
 
+        foreach (var subscription in RabbitMQUtils.GetAllEntityEventSubscriptions())
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            try
+            {
+                await _rabbitMqClient.StartConsumingEntityEventsAsync(subscription, cancellationToken);
+
+                _logger.LogInformation(
+                    "Started consuming entity events {Domain}.{Entity}.{Kind}",
+                    subscription.SourceDomain,
+                    subscription.Entity,
+                    subscription.Kind);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Failed to start consuming entity events {Domain}.{Entity}.{Kind}",
+                    subscription.SourceDomain,
+                    subscription.Entity,
+                    subscription.Kind);
+            }
+        }
+
         try
         {
             await Task.Delay(Timeout.Infinite, cancellationToken);

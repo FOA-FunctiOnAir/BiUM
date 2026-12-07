@@ -4,6 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>BiUM.Tests</RootNamespace>
+    <NoWarn>$(NoWarn);BIM001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,6 +28,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\sample\Test.Infrastructure\Test.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\BiUM.Infrastructure\BiUM.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\BiUM.Mapping.AutoMapper\BiUM.Mapping.AutoMapper.csproj" />
+    <ProjectReference Include="..\..\src\BiUM.Mapping.BiMapper\BiUM.Mapping.BiMapper.csproj" />
+    <ProjectReference Include="..\..\src\BiUM.Mapping.Mapster\BiUM.Mapping.Mapster.csproj" />
     <ProjectReference Include="..\..\src\BiUM.Specialized\BiUM.Specialized.csproj" />
   </ItemGroup>
 </Project>

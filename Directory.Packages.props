@@ -6,11 +6,13 @@
   <ItemGroup>
     <PackageVersion Include="AspNetCore.HealthChecks.UI.Client" Version="9.0.0" />
     <PackageVersion Include="AspNetCore.HealthChecks.Uris" Version="9.0.0" />
-    <PackageVersion Include="AutoMapper" Version="16.3.0" />
+    <PackageVersion Include="AutoMapper" Version="17.0.0" />
+    <PackageVersion Include="BiUM.BiMapper" Version="1.0.2" />
     <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="12.1.1" />
     <PackageVersion Include="MagicOnion" Version="7.0.9" />
     <PackageVersion Include="MagicOnion.Abstractions" Version="7.0.9" />
     <PackageVersion Include="MagicOnion.Serialization.MemoryPack" Version="7.0.9-preview" />
+    <PackageVersion Include="Mapster" Version="10.0.14" />
     <PackageVersion Include="MessagePack" Version="3.1.12" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
     <PackageVersion Include="MediatR" Version="12.5.0" />

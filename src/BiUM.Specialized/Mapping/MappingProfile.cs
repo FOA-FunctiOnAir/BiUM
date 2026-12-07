@@ -1,7 +1,4 @@
-using AutoMapper;
-using AutoMapper.Internal;
-using BiUM.Infrastructure.Common.Models;
-using BiUM.Specialized.Database;
+using BiUM.Core.Mapping;
 using System;
 using System.Collections.Concurrent;
 using System.Linq;
@@ -12,13 +9,13 @@ namespace BiUM.Specialized.Mapping;
 
 public class MappingProfile : Profile
 {
-    // L-4: compiled Func<object> per type replaces Activator.CreateInstance reflection on every mapping scan.
     private static readonly ConcurrentDictionary<Type, Func<object>> _instanceFactoryCache = new();
 
     private static object CreateInstance(Type type)
         => _instanceFactoryCache.GetOrAdd(type, static t =>
         {
             var ctor = t.GetConstructor(Type.EmptyTypes);
+
             if (ctor is not null)
             {
                 return Expression.Lambda<Func<object>>(Expression.Convert(Expression.New(ctor), typeof(object))).Compile();
@@ -29,60 +26,28 @@ public class MappingProfile : Profile
 
     public MappingProfile()
     {
-        ApplyAuditFieldMapping();
-        ApplyMappingsFromAssembly(typeof(IMapFrom<>).Assembly);
+        ApplyMappingsFromAssembly(typeof(MappingProfile).Assembly);
     }
 
     public MappingProfile(Assembly assembly)
     {
-        ApplyAuditFieldMapping();
-        ApplyMappingsFromAssembly(typeof(IMapFrom<>).Assembly);
+        ApplyMappingsFromAssembly(typeof(MappingProfile).Assembly);
         ApplyMappingsFromAssembly(assembly);
     }
 
     public MappingProfile(Assembly assembly, Assembly assembly2)
     {
-        ApplyAuditFieldMapping();
-        ApplyMappingsFromAssembly(typeof(IMapFrom<>).Assembly);
+        ApplyMappingsFromAssembly(typeof(MappingProfile).Assembly);
         ApplyMappingsFromAssembly(assembly);
         ApplyMappingsFromAssembly(assembly2);
     }
 
     public MappingProfile(Assembly assembly, Assembly assembly2, Assembly assembly3)
     {
-        ApplyAuditFieldMapping();
-        ApplyMappingsFromAssembly(typeof(IMapFrom<>).Assembly);
+        ApplyMappingsFromAssembly(typeof(MappingProfile).Assembly);
         ApplyMappingsFromAssembly(assembly);
         ApplyMappingsFromAssembly(assembly2);
         ApplyMappingsFromAssembly(assembly3);
-    }
-
-    // Attaches the CreatedAt/UpdatedAt AfterMap hook to every (IBaseEntity -> BaseDto) type map in
-    // this profile via AutoMapper's internal-but-public ForAllMaps hook, instead of re-invoking
-    // CreateMap for an already-registered pair -- doing that resets any ForMember configuration a
-    // type's own custom Mapping(Profile) already set up (e.g. translated Name/NameTr), since this
-    // AutoMapper version does not treat repeated CreateMap calls for the same pair as idempotent.
-    private void ApplyAuditFieldMapping()
-    {
-        ((IProfileExpressionInternal)this).ForAllMaps((typeMap, expression) =>
-        {
-            if (!typeMap.DestinationType.IsAssignableTo(typeof(BaseDto)) ||
-                !typeMap.SourceType.IsAssignableTo(typeof(IBaseEntity)))
-            {
-                return;
-            }
-
-            expression.AfterMap((src, dst) =>
-            {
-                if (src is not IBaseEntity entity || dst is not BaseDto dto)
-                {
-                    return;
-                }
-
-                dto.CreatedAt = CorrelationContextTimeZone.ConvertToLocal(entity.Created, entity.CreatedTime);
-                dto.UpdatedAt = CorrelationContextTimeZone.ConvertToLocalOrNull(entity.Updated, entity.UpdatedTime);
-            });
-        });
     }
 
     public void CreateAssemblyMap<TAssembly>()
@@ -113,7 +78,8 @@ public class MappingProfile : Profile
 
             var methodInfo = type.GetMethod(
                 mappingMethodName,
-                BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.FlattenHierarchy);
+                BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.FlattenHierarchy,
+                argumentTypes);
 
             if (methodInfo is not null)
             {

@@ -1,7 +1,6 @@
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
 using BiUM.Contract.Models;
 using BiUM.Core.Authorization;
+using BiUM.Core.Mapping;
 using System;
 using System.Linq;
 
@@ -28,13 +27,13 @@ internal static class CorrelationContextLanguage
 
     public static IQueryable<TDestination> ProjectToMapped<TSource, TDestination>(
         IQueryable<TSource> query,
-        IMapper mapper,
+        IObjectMapper mapper,
         Guid? explicitLanguageId = null)
         where TSource : class
         where TDestination : class
     {
         var languageId = Resolve(explicitLanguageId);
 
-        return query.ProjectTo<TDestination>(mapper.ConfigurationProvider, new { languageId });
+        return query.ProjectTo<TDestination>(mapper, new { languageId });
     }
 }

@@ -79,6 +79,14 @@ jobs:
           echo "PACKAGE_VERSION=$MAJOR.$MINOR.$PATCH" >> $GITHUB_ENV
           echo "Calculated version: $MAJOR.$MINOR.$PATCH"
 
+      - name: Authenticate BiUM NuGet Source
+        run: |
+          dotnet nuget update source bium \
+            --username $(echo ${{ github.repository_owner }} | tr '[:upper:]' '[:lower:]') \
+            --password ${{ secrets.SECRET_KEY }} \
+            --store-password-in-clear-text \
+            --configfile nuget.config
+
       - name: Build
         run: |
           dotnet build \

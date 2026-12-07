@@ -1,6 +1,5 @@
-using AutoMapper;
-using BiUM.Specialized.Mapping;
-using Microsoft.Extensions.Logging.Abstractions;
+using BiUM.Core.Mapping;
+using BiUM.Tests.Helpers;
 using Xunit;
 
 namespace BiUM.Tests.Mapping;
@@ -29,42 +28,33 @@ public class MappingProfileStaticTests
         }
     }
 
-    [Fact]
-    public void Static_Mapping_method_is_discovered_and_map_is_registered()
+    [Theory]
+    [MemberData(nameof(TestMappers.Engines), MemberType = typeof(TestMappers))]
+    public void Static_Mapping_method_is_discovered_and_map_is_registered(string engine)
     {
-        var config = new MapperConfiguration(cfg =>
-            cfg.AddProfile(new MappingProfile(typeof(StaticMappingDto).Assembly)),
-            NullLoggerFactory.Instance);
-
-        var mapper = config.CreateMapper();
+        var mapper = TestMappers.Create(engine, typeof(StaticMappingDto).Assembly);
 
         var result = mapper.Map<StaticMappingDto>(new Source { Value = "hello" });
 
         Assert.Equal("hello", result.Value);
     }
 
-    [Fact]
-    public void Instance_Mapping_method_still_works()
+    [Theory]
+    [MemberData(nameof(TestMappers.Engines), MemberType = typeof(TestMappers))]
+    public void Instance_Mapping_method_still_works(string engine)
     {
-        var config = new MapperConfiguration(cfg =>
-            cfg.AddProfile(new MappingProfile(typeof(InstanceMappingDto).Assembly)),
-            NullLoggerFactory.Instance);
-
-        var mapper = config.CreateMapper();
+        var mapper = TestMappers.Create(engine, typeof(InstanceMappingDto).Assembly);
 
         var result = mapper.Map<InstanceMappingDto>(new Source { Value = "world" });
 
         Assert.Equal("world", result.Value);
     }
 
-    [Fact]
-    public void Both_static_and_instance_mappings_can_coexist()
+    [Theory]
+    [MemberData(nameof(TestMappers.Engines), MemberType = typeof(TestMappers))]
+    public void Both_static_and_instance_mappings_can_coexist(string engine)
     {
-        var config = new MapperConfiguration(cfg =>
-            cfg.AddProfile(new MappingProfile(typeof(StaticMappingDto).Assembly)),
-            NullLoggerFactory.Instance);
-
-        var mapper = config.CreateMapper();
+        var mapper = TestMappers.Create(engine, typeof(StaticMappingDto).Assembly);
 
         var staticResult = mapper.Map<StaticMappingDto>(new Source { Value = "s" });
         var instanceResult = mapper.Map<InstanceMappingDto>(new Source { Value = "i" });

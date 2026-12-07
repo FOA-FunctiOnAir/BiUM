@@ -1,3 +1,4 @@
+using BiUM.Core.MessageBroker.EntityEvents;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,4 +20,6 @@ public interface IRabbitMQClient
     Task PublishToDomainAsync<T>(string domain, T message, CancellationToken cancellationToken = default) where T : IBaseEvent;
 
     Task StartConsumingAsync(Type eventType, Type handlerType, CancellationToken cancellationToken = default);
+
+    Task StartConsumingEntityEventsAsync(EntityEventSubscription subscription, CancellationToken cancellationToken = default);
 }

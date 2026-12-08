@@ -375,7 +375,7 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
         return factory.Invoke(context);
     }
 
-    private static List<IEntity> OrderHierarchically(List<IEntity> entities, Type entityClrType)
+    internal static List<IEntity> OrderHierarchically(List<IEntity> entities, Type entityClrType)
     {
         var parentProp = Extensions.BoltExtensionsPropertyCache.GetOrAdd((entityClrType, "ParentId"), static key => key.Item1.GetProperty(key.Item2));
 
@@ -384,29 +384,40 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
             return entities;
         }
 
+        var ids = entities.Select(e => e.Id).ToHashSet();
+
         var lookup = entities.ToLookup(e =>
         {
             var pid = parentProp.GetValue(e);
 
-            return pid is null ? Guid.Empty : (Guid)pid;
+            return pid is Guid parentId && parentId != Guid.Empty && ids.Contains(parentId) ? parentId : Guid.Empty;
         });
 
-        var result = new List<IEntity>();
+        var result = new List<IEntity>(entities.Count);
+        var visited = new HashSet<Guid>();
 
         foreach (var root in lookup[Guid.Empty])
         {
             Visit(root);
         }
 
+        foreach (var entity in entities)
+        {
+            Visit(entity);
+        }
+
         return result;
 
         void Visit(IEntity entity)
         {
+            if (!visited.Add(entity.Id))
+            {
+                return;
+            }
+
             result.Add(entity);
 
-            var id = entity.Id;
-
-            foreach (var child in lookup[id])
+            foreach (var child in lookup[entity.Id])
             {
                 Visit(child);
             }

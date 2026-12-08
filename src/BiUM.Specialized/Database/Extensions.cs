@@ -9,6 +9,7 @@ using Npgsql;
 using System;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
 
 namespace BiUM.Specialized.Database;
 
@@ -106,9 +107,7 @@ public static partial class Extensions
 
         var (_sortBy, _sortDirection, _, _) = baseQuery.GetQueryParameters();
 
-        var query = source.OrderByProperty(_sortBy, _sortDirection);
-
-        return query;
+        return source.OrderByWithTieBreakers(_sortBy, _sortDirection, baseQuery.HasExplicitSortBy());
     }
 
     public static IQueryable<T> OrderPaginatedQuery<T>(
@@ -119,11 +118,55 @@ public static partial class Extensions
 
         var orderedSource = !baseQuery.HasExplicitSortBy() && source.IsAlreadyOrdered()
             ? source
-            : source.OrderByProperty(_sortBy, _sortDirection);
+            : source.OrderByWithTieBreakers(_sortBy, _sortDirection, baseQuery.HasExplicitSortBy());
 
         var query = orderedSource.Skip(_pageStart).Take(_pageSize);
 
         return query;
+    }
+
+    private static IQueryable<T> OrderByWithTieBreakers<T>(
+        this IQueryable<T> source,
+        string sortBy,
+        SortDirection sortDirection,
+        bool explicitSortBy)
+    {
+        var ordered = source.OrderByProperty(sortBy, sortDirection);
+
+        if (!explicitSortBy)
+        {
+            ordered = ordered.ThenByProperty(sortBy, nameof(IBaseEntity.CreatedTime), sortDirection);
+        }
+
+        return ordered.ThenByProperty(sortBy, nameof(IBaseEntity.Id), sortDirection);
+    }
+
+    private static IQueryable<T> ThenByProperty<T>(
+        this IQueryable<T> source,
+        string sortBy,
+        string propertyName,
+        SortDirection sortDirection)
+    {
+        if (string.Equals(sortBy, propertyName, StringComparison.OrdinalIgnoreCase) ||
+            !typeof(IOrderedQueryable<T>).IsAssignableFrom(source.Expression.Type) ||
+            typeof(T).GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance) is not { } propertyInfo)
+        {
+            return source;
+        }
+
+        var parameter = Expression.Parameter(typeof(T), "x");
+        var property = Expression.Property(parameter, propertyInfo);
+        var lambda = Expression.Lambda(property, parameter);
+        var method = sortDirection == SortDirection.Desc ? nameof(Queryable.ThenByDescending) : nameof(Queryable.ThenBy);
+
+        var result = Expression.Call(
+            typeof(Queryable),
+            method,
+            [typeof(T), property.Type],
+            source.Expression,
+            Expression.Quote(lambda));
+
+        return source.Provider.CreateQuery<T>(result);
     }
 
     private static bool HasExplicitSortBy(this IBaseQuery baseQuery) =>

@@ -135,6 +135,7 @@ public sealed class DistributedLockTests
     public async Task RedisLock_WithRedisClient_ShouldRenewAndRelease()
     {
         var store = new ConcurrentDictionary<string, string>();
+        var renewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var database = new Mock<IDatabase>();
 
         database
@@ -159,6 +160,8 @@ public sealed class DistributedLockTests
 
                 if (script == RedisScripts.ReplaceIfEqualScript)
                 {
+                    renewed.TrySetResult();
+
                     return RedisResult.Create(store.TryUpdate(key, values[0].ToString(), values[1].ToString()) || (store.TryGetValue(key, out var current) && current == values[0].ToString() && values[0] == values[1]) ? 1 : 0);
                 }
 
@@ -172,7 +175,7 @@ public sealed class DistributedLockTests
 
         handle.Should().NotBeNull();
 
-        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await renewed.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         handle!.LockLost.IsCancellationRequested.Should().BeFalse();
         database.Verify(d => d.ScriptEvaluateAsync(RedisScripts.ReplaceIfEqualScript, It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()), Times.AtLeastOnce);

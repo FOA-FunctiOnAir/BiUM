@@ -1,5 +1,6 @@
 using BiUM.Bolt.Database;
 using BiUM.Bolt.Database.Entities;
+using BiUM.Bolt.Interceptors;
 using BiUM.Bolt.Services;
 using BiUM.Contract.Models;
 using BiUM.Core.Authorization;
@@ -13,8 +14,8 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using System.ComponentModel.DataAnnotations.Schema;
 using Xunit;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace BiUM.Tests.Bolt;
 
@@ -130,7 +131,7 @@ public sealed class BoltEntityServiceTests
         var response = await scope.ServiceProvider.GetRequiredService<IBoltEntityService>().PushAsync<TestDefinition>(definition.Id, CancellationToken.None);
 
         response.Success.Should().BeFalse();
-        response.Messages.Should().Contain(m => m.Message.Contains(BoltOptions.WriteNotAllowedMessageCode));
+        response.Messages.Should().Contain(m => m.Message.Contains(BoltPermissions.WriteNotAllowedMessageCode));
     }
 
     [Fact]
@@ -206,6 +207,136 @@ public sealed class BoltEntityServiceTests
         (await bolt.Definitions.AsNoTracking().SingleAsync()).Id.Should().Be(definition.Id);
         (await bolt.DefinitionLines.AsNoTracking().Select(x => x.Id).ToListAsync()).Should().Equal(line.Id);
         (await bolt.DefinitionLines.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == deletedLine.Id)).Deleted.Should().BeTrue();
+    }
+
+    private static IBoltPushSource DefinitionSource(IServiceProvider sp)
+    {
+        return new BoltEntityPushSource<TestDefinition, TestDefinitionTranslation>(
+            sp.GetRequiredService<IBoltEntityService>(),
+            new BoltEntityPushSourceDefinition<TestDefinition>("Definitions", 1));
+    }
+
+    [Fact]
+    public async Task Compare_reports_new_record_without_writing_to_bolt()
+    {
+        await using var sp = BuildProvider(Ids.Customer.System.Id);
+        using var scope = sp.CreateScope();
+
+        var definition = await SeedAsync(scope.ServiceProvider, Ids.Customer.System.Id, false, "a");
+        var bolt = scope.ServiceProvider.GetRequiredService<EntityTestBoltContext>();
+
+        var (item, table) = await BoltCompareEngine.CompareAsync(DefinitionSource(scope.ServiceProvider), definition.Id, CancellationToken.None);
+
+        table.Should().Be(nameof(EntityTestContext.Definitions));
+        item.Should().NotBeNull();
+        item!.Kind.Should().Be(BoltCompareKinds.New);
+        item.RootName.Should().Be("Def");
+        item.Entries.Select(e => e.Table).Should().BeEquivalentTo([nameof(EntityTestContext.Definitions), nameof(EntityTestContext.DefinitionTranslations)]);
+        (await bolt.Definitions.IgnoreQueryFilters().AnyAsync()).Should().BeFalse();
+        (await bolt.BoltTransactions.AnyAsync()).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Compare_reports_changed_columns_and_nothing_after_push()
+    {
+        await using var sp = BuildProvider(Ids.Customer.System.Id);
+
+        TestDefinition definition;
+
+        using (var scope = sp.CreateScope())
+        {
+            definition = await SeedAsync(scope.ServiceProvider, Ids.Customer.System.Id);
+
+            _ = await DefinitionSource(scope.ServiceProvider).PushAsync(definition.Id, CancellationToken.None);
+        }
+
+        using (var scope = sp.CreateScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<EntityTestContext>();
+            var row = await context.Definitions.SingleAsync(x => x.Id == definition.Id);
+
+            row.Name = "Changed";
+            await context.SaveChangesAsync();
+        }
+
+        using (var scope = sp.CreateScope())
+        {
+            var (changed, _) = await BoltCompareEngine.CompareAsync(DefinitionSource(scope.ServiceProvider), definition.Id, CancellationToken.None);
+
+            changed!.Kind.Should().Be(BoltCompareKinds.Changed);
+            changed.Entries.Should().ContainSingle();
+            changed.Entries[0].Kind.Should().Be(BoltDryRunChangeKinds.Update);
+            changed.Entries[0].Columns.Should().ContainSingle(c => c.Name == nameof(TestDefinition.Name) && c.DevValue == "Changed" && c.BoltValue == "Def");
+        }
+
+        using (var scope = sp.CreateScope())
+        {
+            _ = await DefinitionSource(scope.ServiceProvider).PushAsync(definition.Id, CancellationToken.None);
+        }
+
+        using (var scope = sp.CreateScope())
+        {
+            var (same, _) = await BoltCompareEngine.CompareAsync(DefinitionSource(scope.ServiceProvider), definition.Id, CancellationToken.None);
+
+            same.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public async Task FindBoltOnly_returns_only_bolt_roots_missing_in_dev()
+    {
+        await using var sp = BuildProvider(Ids.Customer.System.Id);
+        using var scope = sp.CreateScope();
+
+        var definition = await SeedAsync(scope.ServiceProvider, Ids.Customer.System.Id);
+        var bolt = scope.ServiceProvider.GetRequiredService<EntityTestBoltContext>();
+        var orphan = new TestDefinition { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id, Name = "Orphan" };
+        var deletedOrphan = new TestDefinition { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id, Name = "Gone", Deleted = true };
+        var orphanNode = new TestNode { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id };
+        var orphanChild = new TestNode { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id, ParentId = orphanNode.Id };
+
+        bolt.Definitions.AddRange(new TestDefinition { Id = definition.Id, TenantId = Ids.Customer.System.Id, Name = "Def" }, orphan, deletedOrphan);
+        bolt.Nodes.AddRange(orphanNode, orphanChild);
+        await bolt.SaveChangesAsync();
+        bolt.ChangeTracker.Clear();
+
+        var source = DefinitionSource(scope.ServiceProvider);
+        var definitions = await BoltCompareEngine.FindBoltOnlyAsync(scope.ServiceProvider, source, nameof(EntityTestContext.Definitions), CancellationToken.None);
+        var nodes = await BoltCompareEngine.FindBoltOnlyAsync(scope.ServiceProvider, source, nameof(EntityTestContext.Nodes), CancellationToken.None);
+        var subtree = await BoltCompareEngine.CollectBoltSubtreeAsync(scope.ServiceProvider, nameof(EntityTestContext.Nodes), orphanNode.Id, CancellationToken.None);
+
+        definitions.Should().ContainSingle(i => i.RootId == orphan.Id && i.Kind == BoltCompareKinds.BoltOnly && i.RootName == "Orphan");
+        nodes.Select(i => i.RootId).Should().Equal(orphanNode.Id);
+        subtree.Should().BeEquivalentTo([orphanNode.Id, orphanChild.Id]);
+    }
+
+    [Fact]
+    public async Task Bolt_context_save_is_rejected_during_dry_run()
+    {
+        await using var sp = BuildProvider(Ids.Customer.System.Id);
+        using var scope = sp.CreateScope();
+
+        var bolt = scope.ServiceProvider.GetRequiredService<EntityTestBoltContext>();
+
+        using var dryRun = BoltDryRunScope.Begin(Guid.NewGuid());
+
+        bolt.Definitions.Add(new TestDefinition { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id });
+
+        var act = () => bolt.SaveChangesAsync();
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Theory]
+    [InlineData("Energy.Tracking", "energytracking")]
+    [InlineData("energy/tracking", "energytracking")]
+    [InlineData("/api/device/callguard/", "devicecallguard")]
+    [InlineData("Device.CallGuard", "devicecallguard")]
+    [InlineData("Configuration", "configuration")]
+    [InlineData(null, "")]
+    public void ServiceKey_normalizes_domain_and_root_path(string? value, string expected)
+    {
+        BoltServiceKey.Normalize(value).Should().Be(expected);
     }
 
     [Table("TEST_NODE", Schema = "dbo")]

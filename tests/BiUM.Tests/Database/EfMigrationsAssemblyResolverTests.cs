@@ -16,17 +16,17 @@ public class EfMigrationsAssemblyResolverTests
             .Build();
 
     [Theory]
-    [InlineData("Customers", "PostgreSQL", false, "BiApp.Customers.Migrations.Postgres")]
-    [InlineData("Customers", "PostgreSQL", true, "BiApp.Customers.Migrations.Postgres.Bolt")]
-    [InlineData("Customers", "MSSQL", false, "BiApp.Customers.Migrations.Mssql")]
-    [InlineData("Customers", "MSSQL", true, "BiApp.Customers.Migrations.Mssql.Bolt")]
-    [InlineData("Sales", "PostgreSQL", false, "BiApp.Sales.Migrations.Postgres")]
+    [InlineData("Customers", "PostgreSQL", null, "BiApp.Customers.Migrations.Postgres")]
+    [InlineData("Customers", "PostgreSQL", ".Bolt", "BiApp.Customers.Migrations.Postgres.Bolt")]
+    [InlineData("Customers", "MSSQL", null, "BiApp.Customers.Migrations.Mssql")]
+    [InlineData("Customers", "MSSQL", ".Bolt", "BiApp.Customers.Migrations.Mssql.Bolt")]
+    [InlineData("Sales", "PostgreSQL", null, "BiApp.Sales.Migrations.Postgres")]
     public void GetMigrationsAssemblyName_returns_correct_name(
-        string domain, string databaseType, bool bolt, string expected)
+        string domain, string databaseType, string? suffix, string expected)
     {
         var config = BuildConfig(domain, databaseType);
 
-        var result = EfMigrationsAssemblyResolver.GetMigrationsAssemblyName(config, bolt);
+        var result = EfMigrationsAssemblyResolver.GetMigrationsAssemblyName(config, suffix);
 
         Assert.Equal(expected, result);
     }
@@ -41,7 +41,7 @@ public class EfMigrationsAssemblyResolverTests
     {
         var config = BuildConfig(domain, databaseType);
 
-        var result = EfMigrationsAssemblyResolver.GetMigrationsAssemblyName(config, bolt: false);
+        var result = EfMigrationsAssemblyResolver.GetMigrationsAssemblyName(config);
 
         Assert.Null(result);
     }
@@ -51,7 +51,7 @@ public class EfMigrationsAssemblyResolverTests
     {
         var config = BuildConfig("NonExistentDomain", "PostgreSQL");
 
-        var result = EfMigrationsAssemblyResolver.ShouldUseMigrations(config, bolt: false);
+        var result = EfMigrationsAssemblyResolver.ShouldUseMigrations(config);
 
         Assert.False(result);
     }
@@ -61,7 +61,7 @@ public class EfMigrationsAssemblyResolverTests
     {
         var config = BuildConfig("NonExistentDomain", "PostgreSQL");
 
-        var result = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(config, bolt: false);
+        var result = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(config);
 
         Assert.Null(result);
     }
@@ -71,7 +71,7 @@ public class EfMigrationsAssemblyResolverTests
     {
         var config = BuildConfig("Customers", "InMemory");
 
-        var result = EfMigrationsAssemblyResolver.ShouldUseMigrations(config, bolt: false);
+        var result = EfMigrationsAssemblyResolver.ShouldUseMigrations(config);
 
         Assert.False(result);
     }

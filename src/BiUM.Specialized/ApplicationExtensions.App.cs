@@ -54,7 +54,7 @@ public static partial class ApplicationExtensions
 
                 if (dbContext is not null)
                 {
-                    _ = await BiUMTranslationSeeder.SeedAsync(dbContext);
+                    _ = await BiUMTranslationSeeder.SeedAsync(dbContext, serviceProvider.GetServices<IBiUMTranslationSeedSource>());
                 }
             }));
     }

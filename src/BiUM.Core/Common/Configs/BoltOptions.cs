@@ -7,8 +7,6 @@ public class BoltOptions
 {
     public const string Name = "BoltOptions";
     public const string WriterBranch = "Development";
-    public const string WriteNotAllowedMessageCode = "bolt_write_not_allowed";
-    public const string SystemApplicationRequiredMessageCode = "bolt_system_application_required";
 
     public bool Enable { get; set; }
 
@@ -41,19 +39,4 @@ public class BoltOptions
         !CanWrite &&
         !string.IsNullOrEmpty(Environment) &&
         (Environment != BiAppEnvironments.Development || IsForceReadValid);
-
-    public string? GetWriteDeniedMessageCode(Guid? tenantId, Guid? applicationId)
-    {
-        if (!CanWrite)
-        {
-            return WriteNotAllowedMessageCode;
-        }
-
-        if (tenantId != Ids.Customer.System.Id || applicationId != Ids.Application.BiDynamic.Id)
-        {
-            return SystemApplicationRequiredMessageCode;
-        }
-
-        return null;
-    }
 }

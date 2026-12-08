@@ -54,7 +54,20 @@ Profilde **`Enable: false`** ise:
 - `IRedisClient` kayıtlıysa `IDistributedLock` Redis kilidini kullanır (`AddIfNotExistsAsync` / `ReplaceIfEqualsAsync` / `RemoveIfEqualsAsync`, anahtar `bium:lock:{environment}:{domain}:{name}`): [Agents.DistributedLock.md](Agents.DistributedLock.md).
 - `AddAsync` / `AddIfNotExistsAsync` / `ReplaceIfEqualsAsync` / `RemoveIfEqualsAsync` değerleri JSON (`JsonSerializer.Serialize`) olarak yazar ve karşılaştırır; koşullu işlemlerde değer ile beklenen değer aynı biçimde serileşir (string `"token"` olarak saklanır).
 - Bolt toplu gönderim ilerlemesi `bium:bolt-push:{environment}:{domain}:{jobId}` anahtarında tutulur ([Agents.Bolt.md](Agents.Bolt.md) §3).
+- Bolt durum özeti (son gönderim, son karşılaştırma + sonuçları, son Bolt'tan güncelleme) `bium:bolt-status:{serviceKey}:{push|compare|compare-items|equalize}` anahtarlarındadır (anahtarda ortam yok; her ortamın Redis'i ayrı). Ortamdaki tüm ms aynı Redis'i kullandığı için Configuration bunları doğrudan okur ([Agents.Bolt.md](Agents.Bolt.md) §8).
 
-## 6. AI ajanları için
+## 6. Bolt sonrası önbellek temizliği
+
+Bolt okuyan ms, açılışta en az bir Bolt grubu uyguladıysa kendi `biapp:{domain}:*` anahtarlarını siler (`BoltCacheCleaner`, [Agents.Bolt.md](Agents.Bolt.md) §4). Önek `RedisKeyPattern.DomainPrefix(BiAppOptions.Domain)`: noktalar atılır, küçük harf (`EnergyTracking` → `biapp:energytracking:`). Önbellek olmayan durum anahtarları (revoke listeleri, sayaçlar vb.) ms tarafından `services.AddBoltCacheKeep("<glob>")` ile bildirilir ve silinmez. Yeni bir ms `biapp:{domain}:` altında kalıcı durum tutuyorsa bu kaydı eklemek zorunludur.
+
+## 7. Redis yönetimi (`/api/base/Redis/*`)
+
+- `RedisClient` ayrıca `IRedisKeyAdmin` uygular: tür/TTL/boyut özeti, türe göre içerik (string; hash/list/set/zset ilk 500 öğe), TTL verme/süresiz yapma, string değeri (TTL korunur) ve hash alanı yazma, toplu silme (500'lük parçalar).
+- `RedisController` (BiUM.Specialized, `[ServiceCatalog(false)]`) her ms'te vardır ama yalnız `services.AddBiUMRedisAdmin()` çağıran ms'te çalışır (şu an **Observability**); diğerleri `redis_admin_disabled` döner. Bir ortamdaki tüm ms'ler aynı Redis'i kullandığı için tek ms yeterlidir.
+- Uçlar: `GET GetKeys` (`Pattern` ya da `Q` → `*q*`, en çok 10.000 anahtar taranır, anahtara göre sıralı sayfa), `GET GetKey?key=`, `POST SetKeyTtl {key, ttlSeconds}` (boş = süresiz, ≤0 → `redis_ttl_invalid`), `POST SetKeyValue {key, field?, value}` (yalnız string ve hash alanı, diğerleri `redis_value_not_editable`), `POST DeleteKey {key}`, `GET GetDeletePreview?pattern=` (sayı, korunan sayısı, 20 örnek), `POST DeleteKeysByPattern {pattern}` (yalnız `*`/`?` içeren desen → `redis_delete_pattern_invalid`).
+- Yetki: istek tenant'ı System değilse `redis_admin_system_tenant_required`. Rol yetkisi ekrandan verilir.
+- Korunan anahtarlar (`RedisAdminOptions.ProtectedPatterns`, varsayılan `biapp:authentication:revoked-login:*`, `bium:lock:*`, `bium:bolt-push:*`, `bium:bolt-status:*`): görüntülenir, değiştirilemez/silinemez (`redis_key_protected`); desenle silmede atlanır. Her değişiklik kullanıcı ve tenant ile `Warning` seviyesinde loglanır.
+
+## 8. AI ajanları için
 
 `RedisOptions` alanları, `RedisServiceCollectionExtensions` dal koşulları veya `RedisClient` API’si değişirse bu dosya ile kök **`AGENTS.md`** senkron tutulmalıdır.

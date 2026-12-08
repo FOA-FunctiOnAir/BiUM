@@ -1,6 +1,4 @@
-using BiUM.Bolt.Database;
 using BiUM.Core.Common.Configs;
-using BiUM.Core.Locking;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -13,7 +11,7 @@ namespace BiUM.Bolt.Services;
 
 public sealed class BoltEqualizeHostedService : BackgroundService
 {
-    public const string LockName = "bolt-equalize";
+    public const string LockName = BoltEqualizeRunner.LockName;
 
     private readonly IServiceProvider _serviceProvider;
     private readonly IHostApplicationLifetime _applicationLifetime;
@@ -54,29 +52,11 @@ public sealed class BoltEqualizeHostedService : BackgroundService
 
         try
         {
-            var distributedLock = _serviceProvider.GetService<IDistributedLock>();
-            var lockHandle = distributedLock is null ? null : await distributedLock.TryAcquireAsync(LockName, stoppingToken);
+            var run = await _serviceProvider.GetRequiredService<BoltEqualizeRunner>().RunAsync(BoltEqualizeTriggers.Startup, stoppingToken);
 
-            if (distributedLock is not null && lockHandle is null)
+            if (run is null)
             {
                 _logger.LogInformation("Bolt equalize skipped because another instance is applying Bolt.");
-
-                return;
-            }
-
-            await using (lockHandle)
-            {
-                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lockHandle?.LockLost ?? CancellationToken.None);
-
-                _logger.LogInformation("Bolt equalize started.");
-
-                using var scope = _serviceProvider.CreateScope();
-
-                var initialiser = scope.ServiceProvider.GetRequiredService<IBoltDbContextInitialiser>();
-
-                await initialiser.EqualizeAsync(cancellation.Token);
-
-                _logger.LogInformation("Bolt equalize finished.");
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

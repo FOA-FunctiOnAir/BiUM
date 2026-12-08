@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 
 namespace BiUM.Infrastructure.Services.Caching.Redis;
 
-public class RedisClient : IRedisClient
+public class RedisClient : IRedisClient, IRedisKeyAdmin
 {
     private readonly string _optionsName;
     private readonly RedisOptions _redisClientOptions;
@@ -571,6 +571,207 @@ public class RedisClient : IRedisClient
         }
 
         return keys;
+    }
+
+    async Task<IReadOnlyList<string>> IRedisKeyAdmin.ScanKeysAsync(string pattern, int limit)
+    {
+        _ = _connectionMultiplexer ?? throw new InvalidOperationException("Redis client is not enabled");
+
+        var keys = new List<string>();
+
+        foreach (var endpoint in _connectionMultiplexer.GetEndPoints())
+        {
+            var server = _connectionMultiplexer.GetServer(endpoint);
+
+            if (server.IsReplica)
+            {
+                continue;
+            }
+
+            await foreach (var key in server.KeysAsync(pattern: string.IsNullOrWhiteSpace(pattern) ? "*" : pattern, pageSize: 1000))
+            {
+                keys.Add(key.ToString());
+
+                if (keys.Count >= limit)
+                {
+                    break;
+                }
+            }
+
+            break;
+        }
+
+        return keys;
+    }
+
+    public async Task<IReadOnlyList<RedisKeySummary>> DescribeKeysAsync(IReadOnlyList<string> keys)
+    {
+        _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");
+
+        var batch = _database.CreateBatch();
+        var typeTasks = keys.Select(key => batch.KeyTypeAsync(key)).ToList();
+        var ttlTasks = keys.Select(key => batch.KeyTimeToLiveAsync(key)).ToList();
+
+        batch.Execute();
+
+        await Task.WhenAll(typeTasks.Cast<Task>().Concat(ttlTasks));
+
+        var result = new List<RedisKeySummary>(keys.Count);
+
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var type = typeTasks[i].Result;
+
+            if (type == RedisType.None)
+            {
+                continue;
+            }
+
+            result.Add(new RedisKeySummary
+            {
+                Key = keys[i],
+                Type = ToTypeName(type),
+                TtlSeconds = ToSeconds(ttlTasks[i].Result),
+                Size = await GetSizeAsync(keys[i], type)
+            });
+        }
+
+        return result;
+    }
+
+    public async Task<RedisKeyDetail?> GetKeyAsync(string key, int itemLimit)
+    {
+        _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");
+
+        var type = await _database.KeyTypeAsync(key);
+
+        if (type == RedisType.None)
+        {
+            return null;
+        }
+
+        var ttl = ToSeconds(await _database.KeyTimeToLiveAsync(key));
+        var size = await GetSizeAsync(key, type);
+        string? value = null;
+        var items = new List<RedisKeyItem>();
+
+        switch (type)
+        {
+            case RedisType.String:
+                value = await _database.StringGetAsync(key);
+                break;
+            case RedisType.Hash:
+                await foreach (var entry in _database.HashScanAsync(key, pageSize: 250))
+                {
+                    items.Add(new RedisKeyItem { Field = entry.Name, Value = entry.Value });
+
+                    if (items.Count >= itemLimit)
+                    {
+                        break;
+                    }
+                }
+
+                break;
+            case RedisType.List:
+                items.AddRange((await _database.ListRangeAsync(key, 0, itemLimit - 1)).Select(v => new RedisKeyItem { Value = v }));
+                break;
+            case RedisType.Set:
+                await foreach (var member in _database.SetScanAsync(key, pageSize: 250))
+                {
+                    items.Add(new RedisKeyItem { Value = member });
+
+                    if (items.Count >= itemLimit)
+                    {
+                        break;
+                    }
+                }
+
+                break;
+            case RedisType.SortedSet:
+                items.AddRange((await _database.SortedSetRangeByRankWithScoresAsync(key, 0, itemLimit - 1)).Select(e => new RedisKeyItem { Value = e.Element, Score = e.Score }));
+                break;
+        }
+
+        return new RedisKeyDetail
+        {
+            Key = key,
+            Type = ToTypeName(type),
+            TtlSeconds = ttl,
+            Size = size,
+            Value = value,
+            Items = items,
+            Truncated = type != RedisType.String && size > items.Count
+        };
+    }
+
+    public Task<bool> SetExpirationAsync(string key, TimeSpan? expiresIn)
+    {
+        _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");
+
+        return expiresIn is { } value ? _database.KeyExpireAsync(key, value) : _database.KeyPersistAsync(key);
+    }
+
+    public Task<bool> SetStringAsync(string key, string value)
+    {
+        _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");
+
+        return _database.StringSetAsync(key, value, null, true, When.Exists, CommandFlags.None);
+    }
+
+    public async Task<bool> SetHashFieldAsync(string key, string field, string value)
+    {
+        _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");
+
+        _ = await _database.HashSetAsync(key, field, value);
+
+        return true;
+    }
+
+    public async Task<long> DeleteKeysAsync(IReadOnlyList<string> keys)
+    {
+        _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");
+
+        long deleted = 0;
+
+        foreach (var chunk in keys.Where(k => !string.IsNullOrEmpty(k)).Chunk(500))
+        {
+            deleted += await _database.KeyDeleteAsync(chunk.Select(k => (RedisKey)k).ToArray());
+        }
+
+        return deleted;
+    }
+
+    private async Task<long?> GetSizeAsync(string key, RedisType type)
+    {
+        return type switch
+        {
+            RedisType.String => await _database!.StringLengthAsync(key),
+            RedisType.Hash => await _database!.HashLengthAsync(key),
+            RedisType.List => await _database!.ListLengthAsync(key),
+            RedisType.Set => await _database!.SetLengthAsync(key),
+            RedisType.SortedSet => await _database!.SortedSetLengthAsync(key),
+            RedisType.Stream => await _database!.StreamLengthAsync(key),
+            _ => null
+        };
+    }
+
+    private static long? ToSeconds(TimeSpan? ttl)
+    {
+        return ttl is { } value ? (long)Math.Ceiling(value.TotalSeconds) : null;
+    }
+
+    private static string ToTypeName(RedisType type)
+    {
+        return type switch
+        {
+            RedisType.String => "string",
+            RedisType.Hash => "hash",
+            RedisType.List => "list",
+            RedisType.Set => "set",
+            RedisType.SortedSet => "zset",
+            RedisType.Stream => "stream",
+            _ => type.ToString().ToLowerInvariant()
+        };
     }
 
     public void Dispose()

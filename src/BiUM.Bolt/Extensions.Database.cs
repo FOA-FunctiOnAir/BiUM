@@ -1,3 +1,4 @@
+using BiUM.Bolt.Database;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Extensions;
 using BiUM.Specialized.Database;
@@ -33,7 +34,7 @@ public static partial class BoltDatabaseExtensions
                     connectionStringBuilder.ConnectionString,
                     npgsqlOptions =>
                     {
-                        var boltMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, bolt: true);
+                        var boltMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, BoltMigrations.AssemblySuffix);
 
                         if (boltMigrationsAssembly is not null)
                         {
@@ -55,7 +56,7 @@ public static partial class BoltDatabaseExtensions
                     connectionString,
                     sql =>
                     {
-                        var boltMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, bolt: true);
+                        var boltMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, BoltMigrations.AssemblySuffix);
 
                         if (boltMigrationsAssembly is not null)
                         {

@@ -11,11 +11,6 @@ public record SaveDomainTranslationCommand : BaseCommandDto
     public IList<SaveDomainTranslationCommandDetail>? Translations { get; set; }
 }
 
-public record UpdateBoltDomainTranslationCommand : BaseCommandDto
-{
-    public Guid MicroserviceId { get; set; }
-}
-
 public record DeleteDomainTranslationCommand : BaseCommandDto
 {
     public Guid MicroserviceId { get; set; }

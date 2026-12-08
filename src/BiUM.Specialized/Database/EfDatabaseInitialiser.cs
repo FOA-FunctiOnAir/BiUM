@@ -10,10 +10,10 @@ public static class EfDatabaseInitialiser
     public static async Task InitialiseSchemaAsync(
         DbContext dbContext,
         IConfiguration configuration,
-        bool bolt,
+        string? migrationsAssemblySuffix,
         CancellationToken cancellationToken = default)
     {
-        if (EfMigrationsAssemblyResolver.ShouldUseMigrations(configuration, bolt))
+        if (EfMigrationsAssemblyResolver.ShouldUseMigrations(configuration, migrationsAssemblySuffix))
         {
             await dbContext.Database.MigrateAsync(cancellationToken);
         }

@@ -5,6 +5,7 @@ using BiUM.Infrastructure.Common.Models;
 using BiUM.Infrastructure.Persistence.Extensions;
 using BiUM.Specialized.Interceptors;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -22,7 +23,7 @@ public class BaseDbContext : DbContext, IDbContext
     private bool _hardDeleteEnabled;
 
     private readonly EntitySaveChangesInterceptor? _entitySaveChangesInterceptor;
-    private readonly BoltEntitySaveChangesInterceptor? _boltEntitySaveChangesInterceptor;
+    private readonly SaveChangesInterceptor? _boltSaveChangesInterceptor;
     private readonly LazyTransactionBeginInterceptor _lazyTransactionBeginInterceptor = new();
     private readonly ICorrelationContextAccessor? _correlationContextAccessor;
     private readonly ILogger<BaseDbContext>? _logger;
@@ -53,10 +54,10 @@ public class BaseDbContext : DbContext, IDbContext
     public BaseDbContext(
         IServiceProvider serviceProvider,
         DbContextOptions options,
-        BoltEntitySaveChangesInterceptor boltEntitySaveChangesInterceptor
+        SaveChangesInterceptor boltSaveChangesInterceptor
     ) : base(options)
     {
-        _boltEntitySaveChangesInterceptor = boltEntitySaveChangesInterceptor;
+        _boltSaveChangesInterceptor = boltSaveChangesInterceptor;
         _correlationContextAccessor = serviceProvider.GetService<ICorrelationContextAccessor>();
         _logger = serviceProvider.GetService<ILogger<BaseDbContext>>();
 
@@ -207,9 +208,9 @@ public class BaseDbContext : DbContext, IDbContext
             optionsBuilder.AddInterceptors(_entitySaveChangesInterceptor);
         }
 
-        if (_boltEntitySaveChangesInterceptor is not null)
+        if (_boltSaveChangesInterceptor is not null)
         {
-            optionsBuilder.AddInterceptors(_boltEntitySaveChangesInterceptor);
+            optionsBuilder.AddInterceptors(_boltSaveChangesInterceptor);
         }
         else
         {

@@ -30,7 +30,7 @@ public abstract class DbContextInitialiser<TDbContext> : IDbContextInitialiser
         {
             var configuration = ServiceProvider.GetRequiredService<IConfiguration>();
 
-            await EfDatabaseInitialiser.InitialiseSchemaAsync(DbContext, configuration, bolt: false, cancellationToken);
+            await EfDatabaseInitialiser.InitialiseSchemaAsync(DbContext, configuration, null, cancellationToken);
         }
         catch (Exception ex)
         {

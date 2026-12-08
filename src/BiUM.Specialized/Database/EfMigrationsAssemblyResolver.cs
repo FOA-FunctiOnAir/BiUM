@@ -10,7 +10,7 @@ namespace BiUM.Specialized.Database;
 
 public static class EfMigrationsAssemblyResolver
 {
-    public static string? GetMigrationsAssemblyName(IConfiguration configuration, bool bolt)
+    public static string? GetMigrationsAssemblyName(IConfiguration configuration, string? suffix = null)
     {
         var domain = configuration.GetSection("BiAppOptions")["Domain"];
         var databaseType = configuration.GetDatabaseType();
@@ -26,14 +26,13 @@ public static class EfMigrationsAssemblyResolver
         }
 
         var providerSuffix = databaseType == DatabaseTypes.PostgreSQL ? "Postgres" : "Mssql";
-        var boltSuffix = bolt ? ".Bolt" : string.Empty;
 
-        return $"BiApp.{domain}.Migrations.{providerSuffix}{boltSuffix}";
+        return $"BiApp.{domain}.Migrations.{providerSuffix}{suffix}";
     }
 
-    public static bool ShouldUseMigrations(IConfiguration configuration, bool bolt)
+    public static bool ShouldUseMigrations(IConfiguration configuration, string? suffix = null)
     {
-        var assemblyName = GetMigrationsAssemblyName(configuration, bolt);
+        var assemblyName = GetMigrationsAssemblyName(configuration, suffix);
 
         if (string.IsNullOrWhiteSpace(assemblyName))
         {
@@ -45,9 +44,9 @@ public static class EfMigrationsAssemblyResolver
         return assembly is not null && HasMigrationClasses(assembly);
     }
 
-    public static string? GetActiveMigrationsAssemblyName(IConfiguration configuration, bool bolt)
+    public static string? GetActiveMigrationsAssemblyName(IConfiguration configuration, string? suffix = null)
     {
-        var assemblyName = GetMigrationsAssemblyName(configuration, bolt);
+        var assemblyName = GetMigrationsAssemblyName(configuration, suffix);
 
         if (string.IsNullOrWhiteSpace(assemblyName))
         {

@@ -36,7 +36,7 @@ public static partial class Extensions
                     configuration.GetRequiredDatabaseConnectionString(),
                     sql =>
                     {
-                        var mainMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, bolt: false);
+                        var mainMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration);
                         if (mainMigrationsAssembly is not null)
                         {
                             _ = sql.MigrationsAssembly(mainMigrationsAssembly);
@@ -63,7 +63,7 @@ public static partial class Extensions
                     connectionStringBuilder.ConnectionString,
                     npgsqlOptions =>
                     {
-                        var mainMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, bolt: false);
+                        var mainMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration);
                         if (mainMigrationsAssembly is not null)
                         {
                             _ = npgsqlOptions.MigrationsAssembly(mainMigrationsAssembly);

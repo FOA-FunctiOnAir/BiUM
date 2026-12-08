@@ -12,10 +12,20 @@ public static class BiUMTranslationSeeder
 {
     public static Task<int> SeedAsync(IDbContext dbContext, CancellationToken cancellationToken = default)
     {
-        return SeedAsync(dbContext, BiUMTranslationSeedData.Translations, cancellationToken);
+        return SeedEntriesAsync(dbContext, BiUMTranslationSeedData.Translations, cancellationToken);
     }
 
-    internal static async Task<int> SeedAsync(IDbContext dbContext, IReadOnlyList<BiUMTranslationSeed> seeds, CancellationToken cancellationToken)
+    public static Task<int> SeedAsync(IDbContext dbContext, IEnumerable<IBiUMTranslationSeedSource> sources, CancellationToken cancellationToken = default)
+    {
+        var seeds = BiUMTranslationSeedData.Translations
+            .Concat(sources.SelectMany(source => source.Translations))
+            .DistinctBy(seed => seed.Id)
+            .ToList();
+
+        return SeedEntriesAsync(dbContext, seeds, cancellationToken);
+    }
+
+    internal static async Task<int> SeedEntriesAsync(IDbContext dbContext, IReadOnlyList<BiUMTranslationSeed> seeds, CancellationToken cancellationToken)
     {
         var applicationId = Ids.Application.BiDynamic.Id;
         var codes = seeds.Select(seed => seed.Code).ToList();

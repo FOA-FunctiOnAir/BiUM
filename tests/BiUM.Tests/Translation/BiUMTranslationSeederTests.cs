@@ -1,3 +1,4 @@
+using BiUM.Bolt.Database;
 using BiUM.Core.Constants;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Database;
@@ -38,6 +39,31 @@ public sealed class BiUMTranslationSeederTests
     }
 
     [Fact]
+    public void Bolt_seed_data_is_separate_unique_and_has_eleven_languages_per_code()
+    {
+        var seeds = BiUMTranslationSeedData.Translations.Concat(BoltTranslationSeedData.Seeds).ToList();
+
+        seeds.Select(seed => seed.Code).Should().OnlyHaveUniqueItems();
+        seeds.Select(seed => seed.Id).Concat(seeds.SelectMany(seed => seed.Details).Select(detail => detail.Id)).Should().OnlyHaveUniqueItems();
+        BoltTranslationSeedData.Seeds.Should().OnlyContain(seed => seed.Code.StartsWith("bolt_") && seed.Details.Count == 11);
+        BiUMTranslationSeedData.Translations.Should().NotContain(seed => seed.Code.StartsWith("bolt_"));
+    }
+
+    [Fact]
+    public async Task SeedAsync_adds_rows_of_registered_sources()
+    {
+        using var sp = BuildProvider();
+        using var scope = sp.CreateScope();
+
+        var context = scope.ServiceProvider.GetRequiredService<IDbContext>();
+        var seeds = BiUMTranslationSeedData.Translations.Concat(BoltTranslationSeedData.Seeds).ToList();
+        var expected = seeds.Count + seeds.Sum(seed => seed.Details.Count);
+
+        (await BiUMTranslationSeeder.SeedAsync(context, [new BoltTranslationSeedData()])).Should().Be(expected);
+        (await BiUMTranslationSeeder.SeedAsync(context, [new BoltTranslationSeedData()])).Should().Be(0);
+    }
+
+    [Fact]
     public async Task SeedAsync_adds_missing_rows_with_fixed_ids_and_is_idempotent()
     {
         using var sp = BuildProvider();
@@ -73,7 +99,7 @@ public sealed class BiUMTranslationSeederTests
 
         await context.SaveChangesAsync(CancellationToken.None);
 
-        _ = await BiUMTranslationSeeder.SeedAsync(context, [seed], CancellationToken.None);
+        _ = await BiUMTranslationSeeder.SeedEntriesAsync(context, [seed], CancellationToken.None);
 
         var translations = await context.DomainTranslations.AsNoTracking().Where(x => x.Code == seed.Code).ToListAsync();
         var details = await context.DomainTranslationDetails.AsNoTracking().Where(x => x.TranslationId == existingId).ToListAsync();

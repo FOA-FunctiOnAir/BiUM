@@ -26,6 +26,10 @@ public class BoltController : ApiControllerBase
 
     private IBoltBaseTablesService BaseTablesService => _serviceProvider.GetRequiredService<IBoltBaseTablesService>();
 
+    private IBoltCompareService CompareService => _serviceProvider.GetRequiredService<IBoltCompareService>();
+
+    private IBoltEqualizeService EqualizeService => _serviceProvider.GetRequiredService<IBoltEqualizeService>();
+
     [HttpPost]
     public Task<ApiResponse<BoltBulkPushJobDto>> UpdateBoltAll(CancellationToken cancellationToken)
     {
@@ -36,6 +40,36 @@ public class BoltController : ApiControllerBase
     public Task<ApiResponse<BoltBulkPushJobDto>> GetBoltAllJob([FromQuery] Guid jobId, CancellationToken cancellationToken)
     {
         return _bulkPushService.GetAsync(jobId, cancellationToken);
+    }
+
+    [HttpPost]
+    public Task<ApiResponse<BoltCompareJobDto>> StartBoltCompare(CancellationToken cancellationToken)
+    {
+        return CompareService.StartAsync(cancellationToken);
+    }
+
+    [HttpPost]
+    public Task<ApiResponse> PushBoltCompareItem([FromBody] BoltCompareItemRequest request, CancellationToken cancellationToken)
+    {
+        return CompareService.PushItemAsync(request.Key, cancellationToken);
+    }
+
+    [HttpPost]
+    public Task<ApiResponse> DeleteBoltCompareItem([FromBody] BoltCompareItemRequest request, CancellationToken cancellationToken)
+    {
+        return CompareService.DeleteItemAsync(request.Key, cancellationToken);
+    }
+
+    [HttpPost]
+    public Task<ApiResponse<BoltEqualizeRunDto>> Equalize(CancellationToken cancellationToken)
+    {
+        return EqualizeService.StartAsync(cancellationToken);
+    }
+
+    [HttpGet]
+    public Task<ApiResponse<BoltEqualizeStatusDto>> GetEqualizeStatus(CancellationToken cancellationToken)
+    {
+        return EqualizeService.GetStatusAsync(cancellationToken);
     }
 
     [HttpPost]
@@ -60,4 +94,9 @@ public class BoltController : ApiControllerBase
 public sealed class BoltIdRequest
 {
     public Guid Id { get; set; }
+}
+
+public sealed class BoltCompareItemRequest
+{
+    public string? Key { get; set; }
 }

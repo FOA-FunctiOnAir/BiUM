@@ -74,7 +74,9 @@ Migration projeleri mikroservis repo kökündeki **`add-migration.ps1`** ile laz
 
 **Üretim:** `.\add-migration.ps1 MigrationName` — Postgres ve MSSQL için aynı isimle main migration; `AddBolt` varsa Bolt context için de aynı isimle dört proje güncellenir.
 
-Kaynak: `BiUM.Specialized/Database/EfMigrationsAssemblyResolver.cs`, `EfDatabaseInitialiser.cs`, repo kökü `add-migration.ps1`.
+Assembly adı `EfMigrationsAssemblyResolver.GetMigrationsAssemblyName(configuration, suffix)` ile üretilir; Specialized yalnız ana context'i bilir (`suffix` yok), `.Bolt` son eki BiUM.Bolt'taki `BoltMigrations.AssemblySuffix` sabitidir ve `BoltDbContextInitialiser` / `AddBoltDbContext` tarafından verilir.
+
+Kaynak: `BiUM.Specialized/Database/EfMigrationsAssemblyResolver.cs`, `EfDatabaseInitialiser.cs`, `BiUM.Bolt/Database/BoltMigrations.cs`, repo kökü `add-migration.ps1`.
 
 ## 7. AI ajanları için
 

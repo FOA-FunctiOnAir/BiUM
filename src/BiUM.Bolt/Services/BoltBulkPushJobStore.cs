@@ -42,6 +42,11 @@ public sealed class BoltBulkPushJobStore
             _currentJobId = job.Id;
         }
 
+        if (_serviceProvider.GetService<BoltStatusStore>() is { } statusStore)
+        {
+            await statusStore.SavePushAsync(job);
+        }
+
         if (!_useRedis)
         {
             return;

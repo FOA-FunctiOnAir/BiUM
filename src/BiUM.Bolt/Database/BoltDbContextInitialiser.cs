@@ -1,4 +1,5 @@
 using BiUM.Bolt.Database.Entities;
+using BiUM.Bolt.Services;
 using BiUM.Core.Audit;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Common.Utils;
@@ -42,7 +43,7 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
         {
             var configuration = ServiceProvider.GetRequiredService<IConfiguration>();
 
-            await EfDatabaseInitialiser.InitialiseSchemaAsync(BoltDbContext, configuration, bolt: true, cancellationToken);
+            await EfDatabaseInitialiser.InitialiseSchemaAsync(BoltDbContext, configuration, BoltMigrations.AssemblySuffix, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -52,11 +53,44 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
         }
     }
 
-    public virtual async Task EqualizeAsync(CancellationToken cancellationToken = default)
+    public virtual async Task<BoltPendingInfo> GetPendingAsync(CancellationToken cancellationToken = default)
     {
         if (!BoltOptions.CanRead)
         {
-            return;
+            return new BoltPendingInfo();
+        }
+
+        var boltStatus = await DbContext.Set<BoltStatus>()
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(x => x.Active)
+            .OrderByDescending(x => x.Created)
+            .ThenByDescending(x => x.CreatedTime)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var transactions = BoltDbContext.Set<BoltTransaction>().IgnoreQueryFilters().AsNoTracking();
+        var lastTransaction = boltStatus?.LastTransactionId is Guid lastTransactionId
+            ? await transactions.FirstOrDefaultAsync(x => x.Id == lastTransactionId, cancellationToken)
+            : null;
+
+        var pending = await BoltTransactionQueries.Pending(transactions, lastTransaction)
+            .Select(x => x.CorrelationId)
+            .ToListAsync(cancellationToken);
+
+        return new BoltPendingInfo
+        {
+            PendingGroups = pending.Distinct().Count(),
+            PendingTransactions = pending.Count,
+            LastAppliedTransactionAt = lastTransaction is null ? null : lastTransaction.Created.ToDateTime(lastTransaction.CreatedTime),
+            LastError = boltStatus?.Error
+        };
+    }
+
+    public virtual async Task<BoltEqualizeResult> EqualizeAsync(CancellationToken cancellationToken = default)
+    {
+        if (!BoltOptions.CanRead)
+        {
+            return new BoltEqualizeResult();
         }
 
         using var auditSuppression = AuditSuppressionScope.Begin();
@@ -103,9 +137,11 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
 
         if (!allTransactions.Any())
         {
-            return;
+            return new BoltEqualizeResult();
         }
 
+        var pendingGroups = allTransactions.Select(x => x.CorrelationId).Distinct().Count();
+        string? error = null;
         var isError = false;
         var transactionId = Guid.Empty;
         Guid? lastTransactionId = null;
@@ -245,6 +281,7 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
         catch (Exception ex)
         {
             isError = true;
+            error = ex.Message;
 
             DbContext.ChangeTracker.Clear();
 
@@ -297,6 +334,21 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
                 await SaveChangesTransactionallyAsync(cancellationToken);
             }
         }
+
+        long clearedKeys = 0;
+
+        if (executedCorrelations.Count > 0 && ServiceProvider.GetService<BoltCacheCleaner>() is { } cacheCleaner)
+        {
+            clearedKeys = await cacheCleaner.ClearAsync();
+        }
+
+        return new BoltEqualizeResult
+        {
+            PendingGroups = pendingGroups,
+            AppliedGroups = executedCorrelations.Count,
+            ClearedKeys = clearedKeys,
+            Error = error
+        };
     }
 
     private void ReplaceTracked(Dictionary<(Type, Guid), IEntity> trackedEntities, Type clrType, IEntity entity)

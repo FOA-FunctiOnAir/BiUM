@@ -1,4 +1,5 @@
 using BiUM.Bolt.Database;
+using BiUM.Bolt.Interceptors;
 using BiUM.Bolt.Services;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Common.Exceptions;
@@ -7,6 +8,7 @@ using BiUM.Specialized.Database;
 using BiUM.Specialized.Interceptors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System;
 using System.Linq.Expressions;
 
@@ -38,10 +40,17 @@ public static partial class ConfigureApp
             options.MainDatabaseName = mainDatabaseName;
         });
 
+        services.AddSingleton<BoltStatusStore>();
+        services.AddSingleton<IBoltStatusReader>(provider => provider.GetRequiredService<BoltStatusStore>());
         services.AddSingleton<BoltBulkPushJobStore>();
         services.AddSingleton<BoltBulkPushJobRunner>();
+        services.AddSingleton<BoltCompareJobRunner>();
+        services.AddSingleton<BoltEqualizeRunner>();
         services.AddScoped<IBoltBulkPushService, BoltBulkPushService>();
+        services.AddScoped<IBoltCompareService, BoltCompareService>();
+        services.AddScoped<IBoltEqualizeService, BoltEqualizeService>();
         services.AddScoped<IBoltEntityService, BoltEntityService>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IBiUMTranslationSeedSource, BoltTranslationSeedData>());
 
         if (!boltOptions.Enable)
         {
@@ -68,12 +77,29 @@ public static partial class ConfigureApp
         services.AddScoped<IBoltPushSource, DomainCrudBoltPushSource>();
         services.AddScoped<IBoltPushSource, DomainDynamicApiBoltPushSource>();
 
+        services.AddSingleton<BoltCacheCleaner>();
         services.AddHostedService<BoltEqualizeHostedService>();
 
         if (boltOptions.CanWrite)
         {
             services.AddHealthChecks().AddDbContextCheck<TDbContext>();
         }
+
+        return services;
+    }
+
+    public static IServiceCollection AddBoltCacheKeep(this IServiceCollection services, params string[] patterns)
+    {
+        services.Configure<BoltCacheOptions>(options =>
+        {
+            foreach (var pattern in patterns)
+            {
+                if (!string.IsNullOrWhiteSpace(pattern) && !options.KeepPatterns.Contains(pattern))
+                {
+                    options.KeepPatterns.Add(pattern);
+                }
+            }
+        });
 
         return services;
     }

@@ -1,15 +1,17 @@
+using BiUM.Bolt.Database;
 using BiUM.Contract.Models;
 using BiUM.Core.Authorization;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Infrastructure.Common.Services;
 using BiUM.Specialized.Compensation;
+using BiUM.Specialized.Interceptors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace BiUM.Specialized.Interceptors;
+namespace BiUM.Bolt.Interceptors;
 
 public class BoltEntitySaveChangesInterceptor : SaveChangesInterceptor
 {
@@ -26,6 +28,7 @@ public class BoltEntitySaveChangesInterceptor : SaveChangesInterceptor
 
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
     {
+        EnsureNotDryRun(eventData.Context);
         UpdateEntities(eventData.Context);
         CompensationEntityProcessor.Apply(eventData.Context!, _correlationContextProvider, _serviceProvider, _dateTimeService);
 
@@ -34,6 +37,7 @@ public class BoltEntitySaveChangesInterceptor : SaveChangesInterceptor
 
     public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
     {
+        EnsureNotDryRun(eventData.Context);
         UpdateEntities(eventData.Context);
         await CompensationEntityProcessor.ApplyAsync(eventData.Context!, _correlationContextProvider, _serviceProvider, _dateTimeService, cancellationToken);
 
@@ -50,6 +54,14 @@ public class BoltEntitySaveChangesInterceptor : SaveChangesInterceptor
         return base.SavedChangesAsync(eventData, result, cancellationToken);
     }
 
+    private static void EnsureNotDryRun(DbContext? dbContext)
+    {
+        if (BoltDryRunScope.IsActive && dbContext?.ChangeTracker.HasChanges() is true)
+        {
+            throw new InvalidOperationException("Bolt changes cannot be saved during a Bolt compare (dry run).");
+        }
+    }
+
     private void UpdateEntities(DbContext? dbContext)
     {
         if (dbContext is null)
@@ -63,25 +75,11 @@ public class BoltEntitySaveChangesInterceptor : SaveChangesInterceptor
         {
             if (entry.State == EntityState.Added)
             {
-                entry.Entity.CorrelationId = correlationContext.CorrelationId;
-                if (entry.Entity is ITenantBaseEntity tenantEntity && tenantEntity.TenantId == Guid.Empty && correlationContext.TenantId.HasValue)
-                {
-                    tenantEntity.TenantId = correlationContext.TenantId.Value;
-                }
-                entry.Entity.CreatedBy = correlationContext.User?.Id ?? correlationContext.ClientId;
-                entry.Entity.Created = _dateTimeService.Today;
-                entry.Entity.CreatedTime = _dateTimeService.TimeNow;
+                EntityAuditStamper.StampAdded(entry.Entity, correlationContext, _dateTimeService);
             }
             else if (entry.State == EntityState.Modified || entry.HasChangedOwnedEntities())
             {
-                entry.Entity.CorrelationId = correlationContext.CorrelationId;
-                if (entry.Entity is ITenantBaseEntity tenantEntity && tenantEntity.TenantId == Guid.Empty && correlationContext.TenantId.HasValue)
-                {
-                    tenantEntity.TenantId = correlationContext.TenantId.Value;
-                }
-                entry.Entity.UpdatedBy = correlationContext.User?.Id ?? correlationContext.ClientId;
-                entry.Entity.Updated = _dateTimeService.Today;
-                entry.Entity.UpdatedTime = _dateTimeService.TimeNow;
+                EntityAuditStamper.StampModified(entry.Entity, correlationContext, _dateTimeService);
             }
         }
     }

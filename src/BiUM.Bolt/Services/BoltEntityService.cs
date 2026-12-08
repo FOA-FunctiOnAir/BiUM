@@ -292,7 +292,7 @@ public sealed class BoltEntityService : SpecializedBase, IBoltEntityService
             return boltContext;
         }
 
-        await AddMessage(response, deniedMessageCode ?? BoltOptions.WriteNotAllowedMessageCode, cancellationToken);
+        await AddMessage(response, deniedMessageCode ?? BoltPermissions.WriteNotAllowedMessageCode, cancellationToken);
 
         return null;
     }

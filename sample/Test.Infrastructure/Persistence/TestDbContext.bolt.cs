@@ -1,10 +1,10 @@
 using BiUM.Bolt.Database;
 using BiUM.Bolt.Database.Entities;
+using BiUM.Bolt.Interceptors;
 using BiUM.Contract.Models;
 using BiUM.Core.Authorization;
 using BiUM.Core.Common.Configs;
 using BiUM.Infrastructure.Common.Models;
-using BiUM.Specialized.Interceptors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using System;

@@ -50,11 +50,24 @@ public static class Extensions
             return false;
         }
 
+        var dryRun = BoltDryRunScope.Current;
+
+        dryRun?.ObserveRoot(order, name, entity);
+
         var existEntity = await linqQuery.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == entity.Id).ToListAsync(cancellationToken);
 
         if (existEntity.Count != 0 && BoltEntityComparer.AreEqual(dbContext, entity, existEntity[0]))
         {
             return false;
+        }
+
+        if (dryRun is not null)
+        {
+            dryRun.Add(existEntity.Count != 0
+                ? new BoltDryRunChange(order, name, entity.Id, BoltDryRunChangeKinds.Update, BoltEntityComparer.GetDifferences(dbContext, entity, existEntity[0]))
+                : new BoltDryRunChange(order, name, entity.Id, BoltDryRunChangeKinds.Add, []));
+
+            return true;
         }
 
         _ = existEntity.Count != 0 ? dbContext.Update(entity) : dbContext.Add(entity);
@@ -100,6 +113,7 @@ public static class Extensions
         }
 
         var changedIds = new List<Guid>();
+        var dryRun = BoltDryRunScope.Current;
 
         foreach (var chunk in entities.DistinctBy(e => e.Id).Select(e => BoltLocalProperties.ForBolt(dbContext, e)).Chunk(ExistingRowsQueryChunkSize))
         {
@@ -107,9 +121,18 @@ public static class Extensions
 
             foreach (var entity in chunk)
             {
+                dryRun?.ObserveRoot(order, name, entity);
+
                 if (!existEntityMap.TryGetValue(entity.Id, out var existEntity))
                 {
-                    _ = dbContext.Add(entity);
+                    if (dryRun is not null)
+                    {
+                        dryRun.Add(new BoltDryRunChange(order, name, entity.Id, BoltDryRunChangeKinds.Add, []));
+                    }
+                    else
+                    {
+                        _ = dbContext.Add(entity);
+                    }
 
                     changedIds.Add(entity.Id);
 
@@ -121,7 +144,14 @@ public static class Extensions
                     continue;
                 }
 
-                _ = dbContext.Update(entity);
+                if (dryRun is not null)
+                {
+                    dryRun.Add(new BoltDryRunChange(order, name, entity.Id, BoltDryRunChangeKinds.Update, BoltEntityComparer.GetDifferences(dbContext, entity, existEntity)));
+                }
+                else
+                {
+                    _ = dbContext.Update(entity);
+                }
 
                 changedIds.Add(entity.Id);
             }
@@ -130,6 +160,11 @@ public static class Extensions
         if (changedIds.Count == 0)
         {
             return false;
+        }
+
+        if (dryRun is not null)
+        {
+            return true;
         }
 
         var boltTransaction = new BoltTransaction
@@ -278,6 +313,17 @@ public static class Extensions
         }
 
         var changedIds = new List<Guid>();
+        var dryRun = BoltDryRunScope.Current;
+
+        if (dryRun is not null)
+        {
+            if (tombstones is not null && tombstones.TryGetValue(dryRun.RootId, out var rootTombstone))
+            {
+                dryRun.ObserveRoot(order, name, rootTombstone);
+            }
+
+            dryRun.ObserveRoot(order, name, distinctIds);
+        }
 
         foreach (var chunk in distinctIds.Chunk(ExistingRowsQueryChunkSize))
         {
@@ -287,13 +333,17 @@ public static class Extensions
             {
                 if (existEntityMap.TryGetValue(id, out var existEntity))
                 {
-                    if (existEntity is IBaseEntity existBaseEntity)
+                    if (existEntity is IBaseEntity { Deleted: true })
                     {
-                        if (existBaseEntity.Deleted)
-                        {
-                            continue;
-                        }
+                        continue;
+                    }
 
+                    if (dryRun is not null)
+                    {
+                        dryRun.Add(new BoltDryRunChange(order, name, id, BoltDryRunChangeKinds.Delete, []));
+                    }
+                    else if (existEntity is IBaseEntity existBaseEntity)
+                    {
                         existBaseEntity.Deleted = true;
 
                         _ = dbContext.Update(existBaseEntity);
@@ -310,9 +360,16 @@ public static class Extensions
 
                 if (tombstones is not null && tombstones.TryGetValue(id, out var tombstone) && tombstone is IBaseEntity tombstoneBaseEntity)
                 {
-                    tombstoneBaseEntity.Deleted = true;
+                    if (dryRun is not null)
+                    {
+                        dryRun.Add(new BoltDryRunChange(order, name, id, BoltDryRunChangeKinds.Tombstone, []));
+                    }
+                    else
+                    {
+                        tombstoneBaseEntity.Deleted = true;
 
-                    _ = dbContext.Add(tombstoneBaseEntity);
+                        _ = dbContext.Add(tombstoneBaseEntity);
+                    }
 
                     changedIds.Add(id);
                 }
@@ -322,6 +379,11 @@ public static class Extensions
         if (changedIds.Count == 0)
         {
             return false;
+        }
+
+        if (dryRun is not null)
+        {
+            return true;
         }
 
         var boltTransaction = new BoltTransaction

@@ -108,7 +108,7 @@ public sealed class BoltBaseTablesService : SpecializedBase, IBoltBaseTablesServ
 
         if (crud.TenantId != Ids.Customer.System.Id)
         {
-            await AddMessage(response, "bolt_system_record_required", cancellationToken);
+            await AddMessage(response, BoltEntityService.SystemRecordRequiredMessageCode, cancellationToken);
 
             return response;
         }
@@ -215,7 +215,7 @@ public sealed class BoltBaseTablesService : SpecializedBase, IBoltBaseTablesServ
 
         if (dynamicApi.TenantId != Ids.Customer.System.Id)
         {
-            await AddMessage(response, "bolt_system_record_required", cancellationToken);
+            await AddMessage(response, BoltEntityService.SystemRecordRequiredMessageCode, cancellationToken);
 
             return response;
         }

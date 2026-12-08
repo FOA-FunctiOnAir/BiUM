@@ -367,7 +367,7 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
 
             if (entry.State == EntityState.Added)
             {
-                entry.Entity.CorrelationId = correlationContext.CorrelationId;
+                EntityAuditStamper.StampAdded(entry.Entity, correlationContext, _dateTimeService);
 
                 if (correlationContext.CorrelationId == Guid.Empty)
                 {
@@ -376,28 +376,10 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
                         entry.Entity.GetType().Name,
                         baseDbContext.GetType().Name);
                 }
-
-                if (entry.Entity is ITenantBaseEntity tenantEntity && tenantEntity.TenantId == Guid.Empty && correlationContext.TenantId.HasValue)
-                {
-                    tenantEntity.TenantId = correlationContext.TenantId.Value;
-                }
-
-                entry.Entity.CreatedBy = correlationContext.User?.Id ?? correlationContext.ClientId;
-                entry.Entity.Created = _dateTimeService.Today;
-                entry.Entity.CreatedTime = _dateTimeService.TimeNow;
             }
             else if (entry.State == EntityState.Modified || ownedChanged)
             {
-                entry.Entity.CorrelationId = correlationContext.CorrelationId;
-
-                if (entry.Entity is ITenantBaseEntity tenantEntity && tenantEntity.TenantId == Guid.Empty && correlationContext.TenantId.HasValue)
-                {
-                    tenantEntity.TenantId = correlationContext.TenantId.Value;
-                }
-
-                entry.Entity.UpdatedBy = correlationContext.User?.Id ?? correlationContext.ClientId;
-                entry.Entity.Updated = _dateTimeService.Today;
-                entry.Entity.UpdatedTime = _dateTimeService.TimeNow;
+                EntityAuditStamper.StampModified(entry.Entity, correlationContext, _dateTimeService);
             }
             else if (entry.State == EntityState.Deleted && !baseDbContext.HardDeleteEnabled)
             {
@@ -405,16 +387,7 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
                 entry.Entity.Deleted = true;
                 isSoftDelete = true;
 
-                entry.Entity.CorrelationId = correlationContext.CorrelationId;
-
-                if (entry.Entity is ITenantBaseEntity tenantEntity && tenantEntity.TenantId == Guid.Empty && correlationContext.TenantId.HasValue)
-                {
-                    tenantEntity.TenantId = correlationContext.TenantId.Value;
-                }
-
-                entry.Entity.UpdatedBy = correlationContext.User?.Id ?? correlationContext.ClientId;
-                entry.Entity.Updated = _dateTimeService.Today;
-                entry.Entity.UpdatedTime = _dateTimeService.TimeNow;
+                EntityAuditStamper.StampModified(entry.Entity, correlationContext, _dateTimeService);
             }
 
             CollectEntityEvents(entry, isSoftDelete ? EntityState.Deleted : entry.State, ownedChanged);

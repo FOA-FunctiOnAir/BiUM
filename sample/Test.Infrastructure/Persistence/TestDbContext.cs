@@ -1,5 +1,6 @@
 using BiApp.Test.Domain.Entities;
 using BiUM.Bolt.Database.Entities;
+using BiUM.Bolt.Interceptors;
 using BiUM.Specialized.Database;
 using BiUM.Specialized.Interceptors;
 using Microsoft.EntityFrameworkCore;

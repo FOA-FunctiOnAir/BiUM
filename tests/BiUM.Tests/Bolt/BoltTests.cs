@@ -1,5 +1,6 @@
 using BiUM.Bolt.Database;
 using BiUM.Bolt.Database.Entities;
+using BiUM.Bolt.Services;
 using BiUM.Contract.Models;
 using BiUM.Core.Audit;
 using BiUM.Core.Common.Attributes;
@@ -8,8 +9,8 @@ using BiUM.Core.Constants;
 using BiUM.Infrastructure.Common.Models;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
-using System.ComponentModel.DataAnnotations.Schema;
 using Xunit;
+using System.ComponentModel.DataAnnotations.Schema;
 
 using BoltExtensions = BiUM.Bolt.Database.Extensions;
 
@@ -90,9 +91,9 @@ public sealed class BoltTests
         var biDynamic = Ids.Application.BiDynamic.Id;
 
         writer.GetWriteDeniedMessageCode(system, biDynamic).Should().BeNull();
-        writer.GetWriteDeniedMessageCode(system, Ids.Application.BiDynamicPortal.Id).Should().Be(BoltOptions.SystemApplicationRequiredMessageCode);
-        writer.GetWriteDeniedMessageCode(Guid.NewGuid(), biDynamic).Should().Be(BoltOptions.SystemApplicationRequiredMessageCode);
-        reader.GetWriteDeniedMessageCode(system, biDynamic).Should().Be(BoltOptions.WriteNotAllowedMessageCode);
+        writer.GetWriteDeniedMessageCode(system, Ids.Application.BiDynamicPortal.Id).Should().Be(BoltPermissions.SystemApplicationRequiredMessageCode);
+        writer.GetWriteDeniedMessageCode(Guid.NewGuid(), biDynamic).Should().Be(BoltPermissions.SystemApplicationRequiredMessageCode);
+        reader.GetWriteDeniedMessageCode(system, biDynamic).Should().Be(BoltPermissions.WriteNotAllowedMessageCode);
     }
 
     [Fact]

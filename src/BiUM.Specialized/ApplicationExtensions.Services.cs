@@ -21,6 +21,7 @@ using BiUM.Specialized.Services.DynamicApi;
 using BiUM.Specialized.Services.DynamicExporter;
 using BiUM.Specialized.Services.Locking;
 using BiUM.Specialized.Services.PlatformIntegration;
+using BiUM.Specialized.Services.RedisAdmin;
 using BiUM.Specialized.Services.ServiceCatalog;
 using FluentValidation;
 using Microsoft.AspNetCore.Builder;
@@ -95,6 +96,8 @@ public static partial class ApplicationExtensions
         builder.Services.AddScoped<IHttpClientsService, HttpClientService>();
         builder.Services.AddTransient<ITranslationService, TranslationService>();
         builder.Services.AddScoped<IServiceCatalogService, ServiceCatalogService>();
+        builder.Services.AddOptions<RedisAdminOptions>();
+        builder.Services.AddScoped<IRedisAdminService, RedisAdminService>();
         builder.Services.TryAddSingleton<IDistributedLock>(DistributedLockFactory.Create);
 
         return builder;

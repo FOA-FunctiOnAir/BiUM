@@ -1,5 +1,6 @@
 using BiUM.Contract.Models.MessageBroker;
 using BiUM.Core.Common.Configs;
+using BiUM.Core.Common.Exceptions;
 using BiUM.Core.Extensions;
 using BiUM.Infrastructure.Common.Models;
 using Microsoft.EntityFrameworkCore;
@@ -7,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -15,6 +17,18 @@ namespace BiUM.Specialized.Database;
 
 public static partial class Extensions
 {
+    private static readonly HashSet<string> ProjectionMethods = new(StringComparer.Ordinal)
+    {
+        nameof(Queryable.Select),
+        nameof(Queryable.SelectMany),
+        nameof(Queryable.Join),
+        nameof(Queryable.GroupJoin),
+        nameof(Queryable.GroupBy),
+        nameof(Queryable.Zip),
+        "LeftJoin",
+        "RightJoin"
+    };
+
     public static IServiceCollection AddDatabase<TDbContext, TDbContextInitialiser>(
         this IServiceCollection services, IConfiguration configuration
     )
@@ -131,33 +145,50 @@ public static partial class Extensions
         SortDirection sortDirection,
         bool explicitSortBy)
     {
-        var ordered = source.OrderByProperty(sortBy, sortDirection);
+        var projectedMembers = GetProjectedMembers<T>(source.Expression);
 
-        if (!explicitSortBy)
+        if (explicitSortBy && FindSortableMember<T>(sortBy, projectedMembers) is null)
         {
-            ordered = ordered.ThenByProperty(sortBy, nameof(IBaseEntity.CreatedTime), sortDirection);
+            throw CreateInvalidSortByException<T>(sortBy, projectedMembers);
         }
 
-        return ordered.ThenByProperty(sortBy, nameof(IBaseEntity.Id), sortDirection);
+        string[] keys = explicitSortBy
+            ? [sortBy, nameof(IBaseEntity.Id)]
+            : [sortBy, nameof(IBaseEntity.CreatedTime), nameof(IBaseEntity.Id)];
+
+        var usedMembers = new HashSet<string>(StringComparer.Ordinal);
+        IQueryable<T>? ordered = null;
+
+        foreach (var key in keys)
+        {
+            if (FindSortableMember<T>(key, projectedMembers) is not { } member || !usedMembers.Add(member.Name))
+            {
+                continue;
+            }
+
+            ordered = (ordered ?? source).ApplyOrder(member, sortDirection, ordered is null);
+        }
+
+        return ordered ?? source;
     }
 
-    private static IQueryable<T> ThenByProperty<T>(
+    private static IQueryable<T> ApplyOrder<T>(
         this IQueryable<T> source,
-        string sortBy,
-        string propertyName,
-        SortDirection sortDirection)
+        MemberInfo member,
+        SortDirection sortDirection,
+        bool first)
     {
-        if (string.Equals(sortBy, propertyName, StringComparison.OrdinalIgnoreCase) ||
-            !typeof(IOrderedQueryable<T>).IsAssignableFrom(source.Expression.Type) ||
-            typeof(T).GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance) is not { } propertyInfo)
-        {
-            return source;
-        }
-
         var parameter = Expression.Parameter(typeof(T), "x");
-        var property = Expression.Property(parameter, propertyInfo);
+        var property = Expression.MakeMemberAccess(parameter, member);
         var lambda = Expression.Lambda(property, parameter);
-        var method = sortDirection == SortDirection.Desc ? nameof(Queryable.ThenByDescending) : nameof(Queryable.ThenBy);
+
+        var method = (first, sortDirection) switch
+        {
+            (true, SortDirection.Desc) => nameof(Queryable.OrderByDescending),
+            (true, _) => nameof(Queryable.OrderBy),
+            (false, SortDirection.Desc) => nameof(Queryable.ThenByDescending),
+            _ => nameof(Queryable.ThenBy)
+        };
 
         var result = Expression.Call(
             typeof(Queryable),
@@ -167,6 +198,105 @@ public static partial class Extensions
             Expression.Quote(lambda));
 
         return source.Provider.CreateQuery<T>(result);
+    }
+
+    private static MemberInfo? FindSortableMember<T>(string name, HashSet<string>? projectedMembers)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        var members = GetSortCandidates<T>();
+
+        var member = members.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.Ordinal)) ??
+            members.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+
+        if (member is null || (projectedMembers is not null && !projectedMembers.Contains(member.Name)))
+        {
+            return null;
+        }
+
+        return member;
+    }
+
+    private static MemberInfo[] GetSortCandidates<T>() =>
+    [
+        .. typeof(T).GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.GetIndexParameters().Length == 0 && p.CanRead),
+        .. typeof(T).GetFields(BindingFlags.Public | BindingFlags.Instance)
+    ];
+
+    private static InvalidSortByException CreateInvalidSortByException<T>(string sortBy, HashSet<string>? projectedMembers)
+    {
+        var sortableFields = GetSortCandidates<T>()
+            .Select(m => m.Name)
+            .Where(n => projectedMembers is null || projectedMembers.Contains(n))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        return new InvalidSortByException(sortBy, typeof(T).Name, sortableFields);
+    }
+
+    private static HashSet<string>? GetProjectedMembers<T>(Expression expression)
+    {
+        while (expression is MethodCallExpression methodCall)
+        {
+            if (methodCall.Method.DeclaringType == typeof(Queryable) && ProjectionMethods.Contains(methodCall.Method.Name))
+            {
+                if (methodCall.Arguments.Count < 2 ||
+                    StripQuotes(methodCall.Arguments[^1]) is not LambdaExpression selector ||
+                    selector.ReturnType != typeof(T))
+                {
+                    return null;
+                }
+
+                return selector.Body switch
+                {
+                    MemberInitExpression memberInit => CollectBoundMembers(memberInit.NewExpression, memberInit.Bindings),
+                    NewExpression newExpression => CollectBoundMembers(newExpression, []),
+                    _ => null
+                };
+            }
+
+            if (methodCall.Arguments.Count == 0)
+            {
+                break;
+            }
+
+            expression = methodCall.Arguments[0];
+        }
+
+        return null;
+    }
+
+    private static HashSet<string> CollectBoundMembers(NewExpression newExpression, IEnumerable<MemberBinding> bindings)
+    {
+        var members = new HashSet<string>(StringComparer.Ordinal);
+
+        if (newExpression.Members is not null)
+        {
+            foreach (var member in newExpression.Members)
+            {
+                members.Add(member.Name);
+            }
+        }
+
+        foreach (var binding in bindings.OfType<MemberAssignment>())
+        {
+            members.Add(binding.Member.Name);
+        }
+
+        return members;
+    }
+
+    private static Expression StripQuotes(Expression expression)
+    {
+        while (expression is UnaryExpression { NodeType: ExpressionType.Quote } unary)
+        {
+            expression = unary.Operand;
+        }
+
+        return expression;
     }
 
     private static bool HasExplicitSortBy(this IBaseQuery baseQuery) =>
@@ -201,26 +331,14 @@ public static partial class Extensions
         string propertyName,
         SortDirection sortDirection)
     {
-        var parameter = Expression.Parameter(typeof(T), "x");
-        var property = Expression.PropertyOrField(parameter, propertyName);
+        var projectedMembers = GetProjectedMembers<T>(source.Expression);
 
-        if (property is null)
+        if (FindSortableMember<T>(propertyName, projectedMembers) is not { } member)
         {
-            return source;
+            throw CreateInvalidSortByException<T>(propertyName, projectedMembers);
         }
 
-        var lambda = Expression.Lambda(property, parameter);
-
-        var method = sortDirection == SortDirection.Desc ? "OrderByDescending" : "OrderBy";
-
-        var result = Expression.Call(
-            typeof(Queryable),
-            method,
-            [typeof(T), property.Type],
-            source.Expression,
-            Expression.Quote(lambda));
-
-        return source.Provider.CreateQuery<T>(result);
+        return source.ApplyOrder(member, sortDirection, true);
     }
 
     private static (string sortBy, SortDirection sortDirection, int PageStart, int PageSize) GetQueryParameters(this IBaseQuery baseQuery)

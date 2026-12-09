@@ -1,6 +1,7 @@
 using BiUM.Contract.Enums;
 using BiUM.Contract.Models.Api;
 using BiUM.Core.Common.Configs;
+using BiUM.Core.Common.Exceptions;
 using BiUM.Core.Constants;
 using BiUM.Infrastructure.Middlewares;
 using HealthChecks.UI.Client;
@@ -107,7 +108,7 @@ public static partial class ApplicationExtensions
                         response.AddMessage(new ResponseMessage()
                         {
                             Code = exception.ToErrorCode(),
-                            Message = UnhandledExceptionOccurred,
+                            Message = exception is InvalidSortByException ? exception.Message : UnhandledExceptionOccurred,
                             Exception = exception.Message,
                             Severity = MessageSeverity.Error
                         });

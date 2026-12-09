@@ -7,12 +7,7 @@ public static class RedisAdminServiceCollectionExtensions
 {
     public static IServiceCollection AddBiUMRedisAdmin(this IServiceCollection services, Action<RedisAdminOptions>? configure = null)
     {
-        services.Configure<RedisAdminOptions>(options =>
-        {
-            options.Enabled = true;
-
-            configure?.Invoke(options);
-        });
+        services.Configure<RedisAdminOptions>(options => configure?.Invoke(options));
 
         return services;
     }

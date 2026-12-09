@@ -5,7 +5,7 @@ namespace BiUM.Specialized.Services.RedisAdmin;
 
 public sealed class RedisAdminOptions
 {
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
 
     public List<string> ProtectedPatterns { get; } =
     [

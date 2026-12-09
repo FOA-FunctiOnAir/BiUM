@@ -4,6 +4,7 @@ using BiUM.Core.Common.Configs;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Database;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -53,6 +54,24 @@ public static class Extensions
         var dryRun = BoltDryRunScope.Current;
 
         dryRun?.ObserveRoot(order, name, entity);
+
+        if (dryRun is null && GetTrackedEntries(dbContext).TryGetValue((entity.GetType(), entity.Id), out var trackedEntry))
+        {
+            if (!MergeIntoTracked(trackedEntry, entity))
+            {
+                return false;
+            }
+
+            _ = dbContext.Add(new BoltTransaction
+            {
+                TableName = name,
+                Ids = entity.Id.ToString(),
+                Delete = false,
+                SortOrder = order
+            });
+
+            return true;
+        }
 
         var existEntity = await linqQuery.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == entity.Id).ToListAsync(cancellationToken);
 
@@ -114,6 +133,7 @@ public static class Extensions
 
         var changedIds = new List<Guid>();
         var dryRun = BoltDryRunScope.Current;
+        var trackedEntries = dryRun is null ? GetTrackedEntries(dbContext) : null;
 
         foreach (var chunk in entities.DistinctBy(e => e.Id).Select(e => BoltLocalProperties.ForBolt(dbContext, e)).Chunk(ExistingRowsQueryChunkSize))
         {
@@ -122,6 +142,16 @@ public static class Extensions
             foreach (var entity in chunk)
             {
                 dryRun?.ObserveRoot(order, name, entity);
+
+                if (trackedEntries is not null && trackedEntries.TryGetValue((entity.GetType(), entity.Id), out var trackedEntry))
+                {
+                    if (MergeIntoTracked(trackedEntry, entity))
+                    {
+                        changedIds.Add(entity.Id);
+                    }
+
+                    continue;
+                }
 
                 if (!existEntityMap.TryGetValue(entity.Id, out var existEntity))
                 {
@@ -178,6 +208,35 @@ public static class Extensions
         _ = dbContext.Add(boltTransaction);
 
         return true;
+    }
+
+    private static Dictionary<(Type, Guid), EntityEntry> GetTrackedEntries(DbContext dbContext)
+    {
+        var result = new Dictionary<(Type, Guid), EntityEntry>();
+
+        foreach (var entry in dbContext.ChangeTracker.Entries())
+        {
+            if (entry.State != EntityState.Detached && entry.Entity is IEntity tracked)
+            {
+                _ = result.TryAdd((entry.Metadata.ClrType, tracked.Id), entry);
+            }
+        }
+
+        return result;
+    }
+
+    private static bool MergeIntoTracked(EntityEntry trackedEntry, object entity)
+    {
+        if (ReferenceEquals(trackedEntry.Entity, entity))
+        {
+            return false;
+        }
+
+        var alreadyPending = trackedEntry.State is EntityState.Added or EntityState.Modified;
+
+        trackedEntry.CurrentValues.SetValues(entity);
+
+        return !alreadyPending && trackedEntry.State == EntityState.Modified;
     }
 
     public static Task<bool> Delete<TDbContext, TEntity>(

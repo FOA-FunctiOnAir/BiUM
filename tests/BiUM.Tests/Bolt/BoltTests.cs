@@ -9,9 +9,8 @@ using BiUM.Core.Constants;
 using BiUM.Infrastructure.Common.Models;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
-using Xunit;
 using System.ComponentModel.DataAnnotations.Schema;
-
+using Xunit;
 using BoltExtensions = BiUM.Bolt.Database.Extensions;
 
 namespace BiUM.Tests.Bolt;
@@ -204,6 +203,49 @@ public sealed class BoltTests
         same[^1].Name = "Changed";
 
         (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltTestEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Entities), same, CancellationToken.None)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AddOrUpdate_ShouldMergeRowsAlreadyTrackedInTheSameRequest()
+    {
+        using var context = CreateContext();
+
+        var id = Guid.NewGuid();
+
+        (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltTestEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Entities), [new BoltTestEntity { Id = id, Name = "First" }], CancellationToken.None)).Should().BeTrue();
+
+        var duplicate = new BoltTestEntity { Id = id, Name = "Second" };
+
+        (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltTestEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 2, nameof(BoltTestDbContext.Entities), [duplicate], CancellationToken.None)).Should().BeFalse();
+        (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltTestEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 3, nameof(BoltTestDbContext.Entities), duplicate, CancellationToken.None)).Should().BeFalse();
+
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        (await context.Entities.AsNoTracking().SingleAsync()).Name.Should().Be("Second");
+        (await context.BoltTransactions.AsNoTracking().CountAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AddOrUpdate_ShouldWriteTrackedUnchangedRowWhenItChanges()
+    {
+        using var context = CreateContext();
+
+        var stored = new BoltTestEntity { Id = Guid.NewGuid(), Name = "Old" };
+
+        context.Entities.Add(stored);
+
+        await context.SaveChangesAsync();
+
+        var changed = new BoltTestEntity { Id = stored.Id, Name = "New" };
+
+        (await BoltExtensions.AddOrUpdate<BoltTestDbContext, BoltTestEntity>(null!, context, CorrelationContext.Empty, CreateWriterOptions(), 1, nameof(BoltTestDbContext.Entities), [changed], CancellationToken.None)).Should().BeTrue();
+
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        (await context.Entities.AsNoTracking().SingleAsync()).Name.Should().Be("New");
+        (await context.BoltTransactions.AsNoTracking().SingleAsync()).Ids.Should().Be(stored.Id.ToString());
     }
 
     [Fact]

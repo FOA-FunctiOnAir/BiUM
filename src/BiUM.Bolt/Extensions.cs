@@ -5,7 +5,6 @@ using BiUM.Core.Common.Configs;
 using BiUM.Core.Common.Exceptions;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Database;
-using BiUM.Specialized.Interceptors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;

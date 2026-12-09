@@ -14,8 +14,8 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Xunit;
 using System.ComponentModel.DataAnnotations.Schema;
+using Xunit;
 
 namespace BiUM.Tests.Bolt;
 

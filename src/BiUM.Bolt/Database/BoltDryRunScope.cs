@@ -107,6 +107,11 @@ public sealed class BoltDryRunScope : IDisposable
     {
         lock (_gate)
         {
+            if (_changes.Any(c => c.Table == change.Table && c.RowId == change.RowId))
+            {
+                return;
+            }
+
             _changes.Add(change);
         }
     }

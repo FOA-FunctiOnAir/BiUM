@@ -24,24 +24,28 @@ public partial class DynamicApiService
         if (domainDynamicApi is null)
         {
             await AddMessage(response, "dynamic_api_definition_not_found", cancellationToken);
+
             return response;
         }
 
         if (!CanMutateDefinition(domainDynamicApi))
         {
             await AddMessage(response, "dynamic_api_definition_access_denied", cancellationToken);
+
             return response;
         }
 
         if (domainDynamicApi.ApplicationId == Guid.Empty || domainDynamicApi.MicroserviceId == Guid.Empty)
         {
             await AddMessage(response, "dynamic_api_application_or_microservice_is_required", cancellationToken);
+
             return response;
         }
 
         if (string.IsNullOrWhiteSpace(domainDynamicApi.Code) || string.IsNullOrWhiteSpace(domainDynamicApi.SourceCode))
         {
             await AddMessage(response, "dynamic_api_code_and_source_required", cancellationToken);
+
             return response;
         }
 
@@ -59,6 +63,7 @@ public partial class DynamicApiService
             _ = DbContext.DomainDynamicApis.Update(domainDynamicApi);
             _ = await DbContext.SaveChangesAsync(cancellationToken);
             await AddMessage(response, "dynamic_api_compile_failed", cancellationToken);
+
             return response;
         }
 
@@ -73,6 +78,7 @@ public partial class DynamicApiService
             if (created is null)
             {
                 await AddMessage(response, "dynamic_api_table_introspection_failed", cancellationToken);
+
                 return response;
             }
 
@@ -88,6 +94,7 @@ public partial class DynamicApiService
                 if (columns.Count == 0)
                 {
                     await AddMessage(response, "dynamic_api_table_introspection_failed", cancellationToken);
+
                     return response;
                 }
 
@@ -132,6 +139,7 @@ public partial class DynamicApiService
                 Message = compileResult.Error ?? string.Empty,
                 Severity = MessageSeverity.Error
             });
+
             return response;
         }
 
@@ -184,6 +192,7 @@ public partial class DynamicApiService
         if (!saveServicesResponse.Success)
         {
             response.AddMessage(saveServicesResponse.Messages);
+
             return response;
         }
 

@@ -504,6 +504,33 @@ public class RedisClient : IRedisClient, IRedisKeyAdmin
         }
     }
 
+    public async Task<long> IncrementAsync(string key, long amount, TimeSpan? expiry = null, CancellationToken cancellationToken = default)
+    {
+        _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");
+
+        if (string.IsNullOrEmpty(key))
+        {
+            throw new ArgumentNullException(nameof(key), "Key cannot be null or empty.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        RedisValue expires = expiry.HasValue && expiry.Value > TimeSpan.Zero ? (long)Math.Ceiling(expiry.Value.TotalMilliseconds) : string.Empty;
+
+        try
+        {
+            var redisResult = await _database.ScriptEvaluateAsync(RedisScripts.IncrementByWithExpiryScript, [(RedisKey)key], [amount, expires]);
+
+            return (long)redisResult;
+        }
+        catch (RedisException ex)
+        {
+            _logger.LogError(ex, "Redis INCRBY failed for key '{Key}' on client '{OptionsName}' (endpoint(s): {Endpoints}).", key, _optionsName, DescribeEndpoints());
+
+            throw;
+        }
+    }
+
     public async Task<string?> GetRawAsync(string key)
     {
         _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");

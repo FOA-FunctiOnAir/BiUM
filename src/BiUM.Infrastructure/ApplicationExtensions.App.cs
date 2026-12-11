@@ -3,6 +3,8 @@ using BiUM.Contract.Models.Api;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Common.Exceptions;
 using BiUM.Core.Constants;
+using BiUM.Core.Licensing;
+using BiUM.Infrastructure.Common.Licensing;
 using BiUM.Infrastructure.Middlewares;
 using HealthChecks.UI.Client;
 using Microsoft.AspNetCore.Builder;
@@ -93,6 +95,17 @@ public static partial class ApplicationExtensions
 
                     var exception = exceptionHandlerFeature.Error;
 
+                    if (exception is LicenseException licenseException)
+                    {
+                        context.Response.StatusCode = StatusCodes.Status402PaymentRequired;
+
+                        await context.Response.WriteAsJsonAsync(LicenseApiResponse.Create(licenseException.Result), jsonSerializerOptions, context.RequestAborted);
+
+                        logger.LogWarning("Licence check failed: {MessageCode} {FeatureCode}", licenseException.Result.MessageCode, licenseException.Result.FeatureCode);
+
+                        return;
+                    }
+
                     if (isNotProductionLike)
                     {
                         response.AddMessage(new ResponseMessage()
@@ -118,7 +131,14 @@ public static partial class ApplicationExtensions
 
                     await context.Response.WriteAsJsonAsync(response, jsonSerializerOptions, context.RequestAborted);
 
-                    logger.LogError(exception, UnhandledExceptionOccurred);
+                    if (exception is OperationCanceledException)
+                    {
+                        logger.LogWarning(exception, UnhandledExceptionOccurred);
+                    }
+                    else
+                    {
+                        logger.LogError(exception, UnhandledExceptionOccurred);
+                    }
                 }
             }));
 

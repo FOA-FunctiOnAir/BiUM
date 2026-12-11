@@ -17,4 +17,8 @@ public class RabbitMqOptions
     public int MaxRetryCount { get; set; } = 3;
     public bool DeadLetterQueueEnabled { get; set; }
     public int NetworkRecoveryIntervalSeconds { get; set; } = 5;
+    public ushort PrefetchCount { get; set; } = 100;
+    public int ConsumerRecoveryMaxDelaySeconds { get; set; } = 30;
+    public int ConsumerUnhealthyAfterSeconds { get; set; } = 300;
+    public int PublishTimeoutSeconds { get; set; } = 15;
 }

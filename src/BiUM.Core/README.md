@@ -6,15 +6,14 @@
 ## 🔑 Key Components
 
 - **Common**:
-  - `Configs`: Options pattern classes (`BoltOptions`, `RabbitMQOptions`).
+  - `Configs`: Options pattern classes (`BiAppOptions`, `BoltOptions`, `DatabaseOptions`, `RabbitMqOptions`, `RedisOptions`, `HttpClientsOptions`, `DynamicExporterOptions`).
   - `Utils`: Helper methods (`DateTime`, `String` extensions).
-- **Caching**: `ICacheService` interfaces for distributed and memory caching.
-- **Database**:
-  - `IRepository<T>`: Generic repository interface.
-  - `IUnitOfWork`: Transaction management abstraction.
-- **MessageBroker**: `IEventBus` interface for publishing integration events.
-- **Logging**: Abstractions for structured logging.
-- **HttpClients**: Base classes for typed HTTP clients.
+- **Caching**: `IRedisClient` and cache key conventions.
+- **Database**: `ITransactionalUnitOfWorkRunner`; `Database/Native` (`INativeDatabase`, native statements and migrations).
+- **MessageBroker**: `IRabbitMQClient`, `IEventHandler<T>`, `IBatchEventHandler<T>`, `EventAttribute`, entity lifecycle events.
+- **Locking**: `IDistributedLock`, `StartupLocks`.
+- **Mapping**: `IObjectMapper`, `IMapFrom<T>`, neutral `Profile`.
+- **HttpClients**: `IHttpClientsService` (inter-service calls by service id).
 
 ## 📦 Usage
 
@@ -28,7 +27,5 @@ dotnet add package BiUM.Core
 Register core services in your startup configuration:
 
 ```csharp
-// Registers MediatR, AutoMapper validators, and core services
-services.AddCoreServices(assembly);
-services.AddFileServices(assembly);
+builder.ConfigureCoreServices();
 ```

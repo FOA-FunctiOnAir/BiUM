@@ -8,6 +8,8 @@ public static class HeaderKeys
     public static readonly string TraceId = "x-trace-id";
     public static readonly string LanguageId = "x-language-id";
     public static readonly string TenantId = "x-tenant-id";
+    public static readonly string ServiceId = "x-service-id";
+    public static readonly string MicroserviceId = "x-microservice-id";
 
     public static readonly string ClientIp = "x-client-ip";
     public static readonly string ClientHost = "x-client-host";

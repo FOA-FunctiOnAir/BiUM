@@ -24,6 +24,7 @@ public partial class DynamicApiService
         if (applicationId == Guid.Empty || microserviceId == Guid.Empty)
         {
             await AddMessage(response, "dynamic_api_application_or_microservice_is_required", cancellationToken);
+
             return response;
         }
 
@@ -115,6 +116,7 @@ public partial class DynamicApiService
         if (string.IsNullOrWhiteSpace(schema) || string.IsNullOrWhiteSpace(tableName))
         {
             await AddMessage(response, "dynamic_api_table_name_invalid", cancellationToken);
+
             return response;
         }
 

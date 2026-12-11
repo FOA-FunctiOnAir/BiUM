@@ -144,6 +144,7 @@ public partial class CrudService
         {
             var response = new ApiResponse();
             await AddMessage(response, "crud_partial_not_found", cancellationToken);
+
             return response;
         }
 
@@ -260,6 +261,7 @@ public partial class CrudService
         {
             var response = new PaginatedApiResponse<IDictionary<string, object?>>();
             response.AddMessage(error.Messages);
+
             return response;
         }
 
@@ -302,7 +304,9 @@ public partial class CrudService
         foreach (var kv in query)
         {
             if (string.Equals(kv.Key, "PageStart", StringComparison.OrdinalIgnoreCase)) { continue; }
+
             if (string.Equals(kv.Key, "PageSize", StringComparison.OrdinalIgnoreCase)) { continue; }
+
             if (string.Equals(kv.Key, "Sort", StringComparison.OrdinalIgnoreCase)) { continue; }
 
             if (!allowedApi.Contains(kv.Key)) { continue; }
@@ -390,6 +394,7 @@ public partial class CrudService
             if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase))
             {
                 value = kv.Value;
+
                 return true;
             }
         }

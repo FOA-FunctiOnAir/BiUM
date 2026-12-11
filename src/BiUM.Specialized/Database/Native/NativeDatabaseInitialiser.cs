@@ -102,7 +102,8 @@ internal sealed class NativeDatabaseInitialiser
 
         var builder = new NpgsqlConnectionStringBuilder(registration.ConnectionString)
         {
-            Pooling = false
+            Pooling = false,
+            CommandTimeout = 0
         };
 
         await using var connection = new NpgsqlConnection(builder.ConnectionString);

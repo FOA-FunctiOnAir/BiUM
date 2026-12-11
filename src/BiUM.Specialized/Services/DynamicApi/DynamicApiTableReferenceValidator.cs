@@ -105,12 +105,14 @@ public static class DynamicApiTableReferenceValidator
         if (!DynamicApiSchemaRules.IsAllowedSchema(reference.Schema, databaseType))
         {
             result.Errors.Add("dynamic_api_schema_not_allowed");
+
             return;
         }
 
         if (!DynamicApiSchemaRules.IsTableNameValid(reference.TableName))
         {
             result.Errors.Add("dynamic_api_table_name_invalid");
+
             return;
         }
 

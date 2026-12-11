@@ -1,3 +1,4 @@
+using BiUM.Bolt.Database;
 using BiUM.Contract.Models.Api;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Constants;

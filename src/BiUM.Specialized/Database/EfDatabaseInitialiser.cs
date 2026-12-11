@@ -15,7 +15,18 @@ public static class EfDatabaseInitialiser
     {
         if (EfMigrationsAssemblyResolver.ShouldUseMigrations(configuration, migrationsAssemblySuffix))
         {
-            await dbContext.Database.MigrateAsync(cancellationToken);
+            var commandTimeout = dbContext.Database.GetCommandTimeout();
+
+            dbContext.Database.SetCommandTimeout(0);
+
+            try
+            {
+                await dbContext.Database.MigrateAsync(cancellationToken);
+            }
+            finally
+            {
+                dbContext.Database.SetCommandTimeout(commandTimeout);
+            }
         }
         else
         {

@@ -1,6 +1,7 @@
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Locking;
 using BiUM.Infrastructure.Services.Locking;
+using BiUM.Specialized.Database;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -20,6 +21,7 @@ public sealed class DatabaseDistributedLock : DistributedLockBase
     private const int SqlServerResourceMaxLength = 255;
 
     private readonly DatabaseOptions _databaseOptions;
+    private readonly string _applicationName;
     private readonly ILogger<DatabaseDistributedLock> _logger;
 
     public DatabaseDistributedLock(DatabaseOptions databaseOptions, BiAppOptions biAppOptions, ILogger<DatabaseDistributedLock> logger)
@@ -33,6 +35,7 @@ public sealed class DatabaseDistributedLock : DistributedLockBase
         ArgumentException.ThrowIfNullOrWhiteSpace(databaseOptions.ConnectionString);
 
         _databaseOptions = databaseOptions;
+        _applicationName = DatabaseConnectionStrings.GetApplicationName(biAppOptions.Domain, ".Lock");
         _logger = logger;
     }
 
@@ -55,7 +58,7 @@ public sealed class DatabaseDistributedLock : DistributedLockBase
 
     private async Task<IDistributedLockHandle?> TryAcquirePostgreSqlAsync(string key, CancellationToken cancellationToken)
     {
-        var builder = new NpgsqlConnectionStringBuilder(_databaseOptions.ConnectionString);
+        var builder = new NpgsqlConnectionStringBuilder(DatabaseConnectionStrings.ForNpgsql(_databaseOptions.ConnectionString!, _applicationName));
         var lockId = ToPostgreSqlLockId($"{builder.Database}:{key}");
 
         builder.Database = "postgres";
@@ -101,7 +104,7 @@ public sealed class DatabaseDistributedLock : DistributedLockBase
 
     private async Task<IDistributedLockHandle?> TryAcquireSqlServerAsync(string key, CancellationToken cancellationToken)
     {
-        var builder = new SqlConnectionStringBuilder(_databaseOptions.ConnectionString);
+        var builder = new SqlConnectionStringBuilder(DatabaseConnectionStrings.ForSqlServer(_databaseOptions.ConnectionString!, _applicationName));
         var resource = ToSqlServerResource($"{builder.InitialCatalog}:{key}");
 
         builder.InitialCatalog = "master";

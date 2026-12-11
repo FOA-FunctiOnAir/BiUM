@@ -38,6 +38,7 @@ public static class BiUMServiceFactory
             var opts = new DbContextOptionsBuilder<TestBiDbContext>()
                 .UseInMemoryDatabase(databaseName)
                 .Options;
+
             return new TestBiDbContext(sp, opts, sp.GetRequiredService<EntitySaveChangesInterceptor>());
         });
 
@@ -66,6 +67,7 @@ public static class BiUMServiceFactory
             var opts = new DbContextOptionsBuilder<TestBiDbContext>()
                 .UseSqlite($"Data Source={sqliteDatabasePath}")
                 .Options;
+
             return new TestBiDbContext(sp, opts, sp.GetRequiredService<EntitySaveChangesInterceptor>());
         });
 

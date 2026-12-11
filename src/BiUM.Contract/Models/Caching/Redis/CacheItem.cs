@@ -25,7 +25,6 @@ public class CacheItem<T>
     public T? Value { get; set; }
     public TimeSpan? ExpireIn { get; set; }
 
-
 #pragma warning disable CA1000
     public static CacheItem<T> Null { get; } = new(default, true);
     public static CacheItem<T> NoValue { get; } = new(default, false);

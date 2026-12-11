@@ -15,7 +15,7 @@ Bu belge, FOA servislerinin birbirini **HTTP** üzerinden çağırması için Bi
 
 - Bölüm adı: `HttpClientsOptions` (`BiUM.Core/Common/Configs/HttpClientsOptions.cs`).
 - **`BaseUrl`**, **`Environment`**, isteğe bağlı **`Domains`**: `/api/{servisAnahtarı}/...` biçimindeki iç URL’ler, `Domains` sözlüğüyle gerçek taban adreslere çözülür.
-- **`LogSuccessfulHttpRequests`** (varsayılan `false`): `true` iken başarılı outbound çağrılarda `LogInformation` ile operasyon adı, HTTP metodu, URL (512 karaktere kadar, sonra kısaltılır) ve süre (ms) yazılır (`Get`, `Post`, `CallService`, `GetServiceInfoAsync`).
+- Başarılı outbound çağrılar her zaman `LogInformation` ile yazılır (ayrı bir aç/kapa ayarı yoktur): operasyon adı, HTTP metodu, URL (512 karaktere kadar, sonra kısaltılır) ve süre (ms) (`Get`, `GetPaginated`, `GetContent`, `Post`, `CallService`, `GetServiceInfoAsync`).
 - İç servis tipi **Crud** veya **DynamicApi** için `GetFullUrl(microserviceRootPath, url)` ile mikroservis kök yolu + `base` anahtarı kullanılır; kök yol `HttpClientsOptions.ToDomainKey` ile `Domains` anahtarına çevrilir (boşluk ve `/api/` öneki atılır, `/` ve `.` → `-`, küçük harf; `education/assessment` → `education-assessment`); diğer iç çağrılarda `GetFullUrl(url)` yeterlidir. Bkz. [Agents.DynamicApi.md](Agents.DynamicApi.md).
 - Eşleşmeyen servis anahtarı: `InvalidOperationException`.
 
@@ -67,12 +67,15 @@ HTTP istemcisi outbound çağrı listesi tutmaz. Telafi oturumu sonlandırması 
 - HTTP yanıtı başarısız (`!IsSuccessStatusCode`) ve/veya dönen **`ApiResponse.Success == false`** (ör. downstream `MessageSeverity.Error` mesajları) → tek bir **`LogError`** satırı; ayrıntı metni `ApiResponseLogSummary.Format` ile üretilir; URL logda kısaltılır; **`Request=`** ile istek özeti eklenir.
 - **Başarısızlık loglarındaki `Request=`**: HTTP metodu, kısaltılmış URL ve varsa parametre sözlüğünün JSON serileştirmesi (`body=...`); toplam metin ve parçalar sabit üst sınırlarla kısaltılır (ör. gövde ~1536, URL ~1024, toplam özet ~2048 karakter — kod içi sabitler). Hassas veri içerebileceği için log erişimini ve retention’ı buna göre yönetin.
 - **`GetServiceInfoAsync`** (`CallService` öncesi Configuration `GetService`) için de aynı **`LogError`** kuralı geçerlidir (HTTP veya `ApiResponse` başarısızlığında); istisna yine **`LogError`** ile; `Request=` içinde katalog `serviceId` bağlamı da yer alabilir.
-- **`LogSuccessfulHttpRequests: true`** ise başarılı tamamlanan istekler için **`LogInformation`** (süre + kısaltılmış URL; istek gövdesi burada loglanmaz).
+- Başarılı tamamlanan istekler için **`LogInformation`** (süre + kısaltılmış URL; istek gövdesi burada loglanmaz).
+- **Servis bilgisi (`GetServiceInfoAsync`)**: L1 (InMemory) → L2 (Redis) → Configuration `GetService`. Aynı servis için tek istek gider (anahtar başına semaphore); semaphore en fazla **10 sn** beklenir, `GetService` çağrısı **10 sn** zaman aşımıyla yapılır. Bekleme dolarsa ya da çağrı başarısız olursa süreç içinde tutulan **son bilinen `ServiceDto`** döner (uyarı logu); hiç yoksa `service_info_timeout` / çağrı hatası döner.
 - Operasyon adları: `Get`, `Post`, `CallService`, `GetServiceInfoAsync`.
 
 ## 8. Gözlemlenebilirlik
 
 - Önceki `ServiceCalledEvent` / `PublishServiceCalledEventAsync` yolu kaldırıldı; servisler arası çağrı izi için **`ILogger`** ve OpenTelemetry exporter’ları kullanılır.
+- **Servis kimliği başlıkları**: `CallService` (SERVICE kaydı üzerinden yapılan iç çağrılar, `ExecuteInternalCallAsync`) isteğe `x-service-id` = SERVICE Id ve `x-microservice-id` = hedef mikroservis Id'si (`targetMicroserviceId` overload'u verildiyse o, yoksa `service.MicroserviceId`) ekler (`HeaderKeys.ServiceId` / `HeaderKeys.MicroserviceId`, `AddServiceIdentityHeaders`: önce siler sonra ekler). Hedef ms'teki `ServiceCallMetricsMiddleware` bunları Observability `SERVICE_CALL_METRIC.SERVICE_ID` / `MICROSERVICE_ID`'ye yazar. Dış (External) çağrılara bu başlıklar eklenmez. Gateway'den gelen isteklerde aynı başlıkları Gateway katalog eşleşmesiyle koyar (BiApp.Gateway `AGENTS.md`).
+- **gRPC (MagicOnion)**: istemci `ForwardHeadersFilter` yalnız `accept-language` iletir; gRPC çağrıları servis kimliği taşımaz, metrik satırlarında `SERVICE_ID` boş kalır (path = `/<Servis>/<Metot>`). Sunucu tarafında `GlobalApiResponseFilter`, dönen `ApiResponse` başarısızsa (veya exception `ApiResponse`'a çevrildiyse) `HttpContextItemKeys.ApiResponseFailed` işaretini koyar; böylece gRPC status OK olsa da metrik `SUCCESS = false` olur.
 
 ## 9. AI ajanları için
 

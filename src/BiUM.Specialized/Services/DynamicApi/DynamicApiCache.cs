@@ -32,18 +32,21 @@ public sealed class DynamicApiCache : IDynamicApiCache
     public Task SetAsync<T>(string key, T value, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
     {
         var redisClient = RequireRedisClient();
+
         return redisClient.AddAsync(BuildKey(key), value, DynamicApiCacheTtl.Normalize(ttl));
     }
 
     public Task RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
         var redisClient = RequireRedisClient();
+
         return redisClient.RemoveAsync(BuildKey(key));
     }
 
     public Task<bool> ExistsAsync(string key, CancellationToken cancellationToken = default)
     {
         var redisClient = RequireRedisClient();
+
         return redisClient.ExistsAsync(BuildKey(key));
     }
 

@@ -157,8 +157,19 @@ function Invoke-EfMigrationAdd {
         [string]$ContextName
     )
 
-    $previousDatabaseType = $env:Databases__Default__Type
-    $env:Databases__Default__Type = $DatabaseType
+    $overrides = @{ 'Databases__Default__Type' = $DatabaseType }
+
+    if ($DatabaseType -eq 'MSSQL') {
+        $overrides['Databases__Default__ConnectionString'] = 'Server=localhost;Database=design_time;Trusted_Connection=True;TrustServerCertificate=True'
+        $overrides['BoltOptions__ConnectionString'] = 'Server=localhost;Database={0};Trusted_Connection=True;TrustServerCertificate=True'
+    }
+
+    $previous = @{}
+
+    foreach ($name in $overrides.Keys) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $overrides[$name], 'Process')
+    }
 
     try {
         dotnet ef migrations add $MigrationName `
@@ -168,11 +179,8 @@ function Invoke-EfMigrationAdd {
             --output-dir Migrations
     }
     finally {
-        if ($null -ne $previousDatabaseType) {
-            $env:Databases__Default__Type = $previousDatabaseType
-        }
-        else {
-            Remove-Item Env:Databases__Default__Type -ErrorAction SilentlyContinue
+        foreach ($name in $overrides.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
         }
     }
 }

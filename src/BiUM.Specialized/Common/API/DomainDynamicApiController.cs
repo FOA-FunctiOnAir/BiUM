@@ -45,6 +45,7 @@ public class DomainDynamicApiController : ApiControllerBase
     public Task<ApiResponse<DomainDynamicApiDto>> GetDomainDynamicApiAsync(string id, CancellationToken cancellationToken)
     {
         Guid.TryParse(id, out var guidId);
+
         return _dynamicApiService.GetDomainDynamicApiAsync(guidId, cancellationToken);
     }
 

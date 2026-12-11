@@ -6,7 +6,6 @@ using BiUM.Infrastructure.Common.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -48,10 +47,13 @@ public static partial class Extensions
         {
             configureOptions = options =>
                 options.UseSqlServer(
-                    configuration.GetRequiredDatabaseConnectionString(),
+                    DatabaseConnectionStrings.ForSqlServer(
+                        configuration.GetRequiredDatabaseConnectionString(),
+                        DatabaseConnectionStrings.GetApplicationName(configuration)),
                     sql =>
                     {
                         var mainMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration);
+
                         if (mainMigrationsAssembly is not null)
                         {
                             _ = sql.MigrationsAssembly(mainMigrationsAssembly);
@@ -65,20 +67,17 @@ public static partial class Extensions
         }
         else if (databaseOptions.Type == DatabaseTypes.PostgreSQL)
         {
-            var connectionStringBuilder = new NpgsqlConnectionStringBuilder(configuration.GetRequiredDatabaseConnectionString())
-            {
-                Pooling = true,
-                MinPoolSize = 0,
-                MaxPoolSize = 100,
-                KeepAlive = 30
-            };
+            var connectionString = DatabaseConnectionStrings.ForNpgsql(
+                configuration.GetRequiredDatabaseConnectionString(),
+                DatabaseConnectionStrings.GetApplicationName(configuration));
 
             configureOptions = options =>
                 options.UseNpgsql(
-                    connectionStringBuilder.ConnectionString,
+                    connectionString,
                     npgsqlOptions =>
                     {
                         var mainMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration);
+
                         if (mainMigrationsAssembly is not null)
                         {
                             _ = npgsqlOptions.MigrationsAssembly(mainMigrationsAssembly);
@@ -105,7 +104,7 @@ public static partial class Extensions
 
         services.AddDatabaseDeveloperPageExceptionFilter();
 
-        services.AddHealthChecks().AddDbContextCheck<TDbContext>();
+        services.AddHealthChecks().AddDbContextCheck<TDbContext>(tags: ["ready"]);
 
         return services;
     }

@@ -27,18 +27,21 @@ public partial class DynamicApiService
         if (command.ApplicationId == Guid.Empty)
         {
             await AddMessage(response, "dynamic_api_application_is_required", cancellationToken);
+
             return response;
         }
 
         if (command.MicroserviceId == Guid.Empty)
         {
             await AddMessage(response, "dynamic_api_microservice_is_required", cancellationToken);
+
             return response;
         }
 
         if (string.IsNullOrWhiteSpace(command.Code))
         {
             await AddMessage(response, "dynamic_api_code_is_required", cancellationToken);
+
             return response;
         }
 
@@ -51,6 +54,7 @@ public partial class DynamicApiService
             if (!CanCreateDefinition())
             {
                 await AddMessage(response, "dynamic_api_definition_access_denied", cancellationToken);
+
                 return response;
             }
 
@@ -88,6 +92,7 @@ public partial class DynamicApiService
             if (!CanMutateDefinition(domainDynamicApi))
             {
                 await AddMessage(response, "dynamic_api_definition_access_denied", cancellationToken);
+
                 return response;
             }
 
@@ -188,12 +193,14 @@ public partial class DynamicApiService
         if (domainDynamicApi is null)
         {
             await AddMessage(response, "dynamic_api_definition_not_found", cancellationToken);
+
             return response;
         }
 
         if (!CanMutateDefinition(domainDynamicApi))
         {
             await AddMessage(response, "dynamic_api_definition_access_denied", cancellationToken);
+
             return response;
         }
 
@@ -202,6 +209,7 @@ public partial class DynamicApiService
         if (hasVersions)
         {
             await AddMessage(response, "dynamic_api_definition_can_not_delete_that_published", cancellationToken);
+
             return response;
         }
 

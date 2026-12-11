@@ -22,6 +22,7 @@ public static class TestCorrelationContextBootstrap
     public static ICorrelationContextAccessor RegisterSharedAccessor()
     {
         EnsureLanguageResolverConfigured();
+
         return SharedAccessor;
     }
 }

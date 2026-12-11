@@ -32,29 +32,32 @@ public static class DynamicExportExcelWriter
             if (rows.Count == 0)
             {
                 document.Save();
+
                 return stream.ToArray();
             }
 
             var columns = rows.SelectMany(r => r.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var headerRow = new Row();
+            uint rowIndex = 1;
+            var headerRow = new Row { RowIndex = rowIndex };
             uint colIndex = 1;
 
             foreach (var column in columns)
             {
-                headerRow.Append(CreateTextCell(GetColumnName(colIndex++), column));
+                headerRow.Append(CreateTextCell(GetColumnName(colIndex++) + rowIndex, column));
             }
 
             sheetData.Append(headerRow);
 
             foreach (var row in rows)
             {
-                var dataRow = new Row();
+                rowIndex++;
+                var dataRow = new Row { RowIndex = rowIndex };
                 colIndex = 1;
 
                 foreach (var column in columns)
                 {
                     row.TryGetValue(column, out var value);
-                    dataRow.Append(CreateTextCell(GetColumnName(colIndex++), FormatCellValue(value)));
+                    dataRow.Append(CreateTextCell(GetColumnName(colIndex++) + rowIndex, FormatCellValue(value)));
                 }
 
                 sheetData.Append(dataRow);
@@ -84,6 +87,7 @@ public static class DynamicExportExcelWriter
             if (valueElement.ValueKind == JsonValueKind.Object)
             {
                 var single = ToDictionary(valueElement);
+
                 return single.Count > 0 ? new List<IDictionary<string, object?>> { single } : [];
             }
         }

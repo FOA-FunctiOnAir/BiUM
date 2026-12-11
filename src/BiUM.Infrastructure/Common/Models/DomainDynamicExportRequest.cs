@@ -49,6 +49,15 @@ public class DomainDynamicExportRequest : TenantBaseEntity
     [Column("EXPIRES_AT")]
     public DateTime? ExpiresAt { get; set; }
 
+    [Column("CLAIMED_AT")]
+    public DateTime? ClaimedAt { get; set; }
+
+    [Column("CLAIMED_BY")]
+    public string? ClaimedBy { get; set; }
+
+    [Column("ATTEMPT_COUNT")]
+    public int AttemptCount { get; set; }
+
     [JsonIgnore]
     public DomainDynamicExportFile? ExportFile { get; private set; }
 }

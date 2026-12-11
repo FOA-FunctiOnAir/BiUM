@@ -86,6 +86,7 @@ public sealed class HubTransactionFilterTests
         var result = await filter.InvokeMethodAsync(invocationContext, _ =>
         {
             called = true;
+
             return ValueTask.FromResult<object?>(null);
         });
 

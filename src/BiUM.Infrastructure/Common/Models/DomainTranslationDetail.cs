@@ -16,7 +16,6 @@ public class DomainTranslationDetail : BaseEntity
     [Column("LANGUAGE_ID")]
     public Guid LanguageId { get; set; }
 
-
     [ForeignKey(nameof(TranslationId))]
     [JsonIgnore]
     public DomainTranslation DomainTranslation { get; private set; } = null!;

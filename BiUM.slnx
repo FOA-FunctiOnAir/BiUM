@@ -1,10 +1,34 @@
 <Solution>
+  <Folder Name="/docs/">
+    <File Path="docs/BiDynamic_Topology.md" />
+    <File Path="docs/BiDynamic_Topology.mmd" />
+    <File Path="docs/BiDynamic_Topology.png" />
+    <File Path="docs/BiDynamic_Topology.v2.png" />
+  </Folder>
+  <Folder Name="/sample/">
+    <File Path="sample/Directory.Build.props" />
+    <Project Path="sample/Test.API/Test.API.csproj" />
+    <Project Path="sample/Test.Application/Test.Application.csproj" />
+    <Project Path="sample/Test.Contract/Test.Contract.csproj" />
+    <Project Path="sample/Test.Domain/Test.Domain.csproj" />
+    <Project Path="sample/Test.Infrastructure/Test.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/sample2/">
+    <File Path="sample2/Directory.Build.props" />
+    <Project Path="sample2/Test2.API/Test2.API.csproj" />
+    <Project Path="sample2/Test2.Application/Test2.Application.csproj" />
+    <Project Path="sample2/Test2.Contract/Test2.Contract.csproj" />
+    <Project Path="sample2/Test2.Domain/Test2.Domain.csproj" />
+    <Project Path="sample2/Test2.Infrastructure/Test2.Infrastructure.csproj" />
+  </Folder>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
     <File Path=".gitignore" />
     <File Path="AGENTS.md" />
     <File Path="CODE_OF_CONDUCT.md" />
     <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="format-and-build.ps1" />
     <File Path="nuget.config" />
     <File Path="README.md" />
   </Folder>

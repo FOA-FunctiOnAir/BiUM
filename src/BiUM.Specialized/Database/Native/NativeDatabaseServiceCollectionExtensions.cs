@@ -1,6 +1,7 @@
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Database.Native;
 using BiUM.Core.Extensions;
+using BiUM.Specialized.Database;
 using BiUM.Specialized.Database.Native;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
@@ -98,16 +99,12 @@ public static class NativeDatabaseServiceCollectionExtensions
 
     private static string BuildConnectionString(IConfiguration configuration, string name, string databaseType, int maxPoolSize, bool readOnly)
     {
+        var applicationName = DatabaseConnectionStrings.GetApplicationName(configuration, $".Native.{name}");
         var connectionString = configuration.GetRequiredDatabaseConnectionString(name);
 
         if (databaseType == DatabaseTypes.MSSQL)
         {
-            var sqlBuilder = new SqlConnectionStringBuilder(connectionString)
-            {
-                Pooling = true,
-                MinPoolSize = 0,
-                MaxPoolSize = maxPoolSize
-            };
+            var sqlBuilder = new SqlConnectionStringBuilder(DatabaseConnectionStrings.ForSqlServer(connectionString, applicationName, maxPoolSize));
 
             if (readOnly)
             {
@@ -117,13 +114,7 @@ public static class NativeDatabaseServiceCollectionExtensions
             return sqlBuilder.ConnectionString;
         }
 
-        var npgsqlBuilder = new NpgsqlConnectionStringBuilder(connectionString)
-        {
-            Pooling = true,
-            MinPoolSize = 0,
-            MaxPoolSize = maxPoolSize,
-            KeepAlive = 30
-        };
+        var npgsqlBuilder = new NpgsqlConnectionStringBuilder(DatabaseConnectionStrings.ForNpgsql(connectionString, applicationName, maxPoolSize));
 
         if (readOnly)
         {

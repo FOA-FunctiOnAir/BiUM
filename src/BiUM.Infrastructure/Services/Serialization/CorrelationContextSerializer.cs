@@ -5,7 +5,7 @@ using MemoryPack.Compression;
 using System;
 using System.IO.Compression;
 
-namespace BiUM.Specialized.Services.Serialization;
+namespace BiUM.Infrastructure.Services.Serialization;
 
 public sealed class CorrelationContextSerializer : ICorrelationContextSerializer
 {

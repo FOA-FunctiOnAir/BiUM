@@ -154,6 +154,7 @@ public class DynamicApiHandlerExecutionTests
     private static IDynamicApiHandler LoadHandler(DynamicApiCompileResult compile)
     {
         var cache = new DynamicApiRuntimeCache(new MemoryCache(new MemoryCacheOptions()));
+
         return cache.GetOrLoad(
             Guid.NewGuid().ToString(),
             compile.AssemblyBytes!,

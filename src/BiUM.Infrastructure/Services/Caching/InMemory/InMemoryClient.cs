@@ -228,6 +228,7 @@ public class InMemoryClient : IInMemoryClient
     public async Task<T?> GetOrCreateAsync<T>(string key, Func<Task<T?>> factory, TimeSpan? expiresIn = null)
     {
         var existing = await GetAsync<T>(key).ConfigureAwait(false);
+
         if (existing.Value is not null) return existing.Value;
 
         var semaphore = _keyLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
@@ -237,6 +238,7 @@ public class InMemoryClient : IInMemoryClient
         try
         {
             existing = await GetAsync<T>(key).ConfigureAwait(false);
+
             if (existing.Value is not null) return existing.Value;
 
             var value = await factory().ConfigureAwait(false);

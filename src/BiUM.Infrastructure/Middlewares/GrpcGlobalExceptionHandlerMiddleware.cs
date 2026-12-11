@@ -39,7 +39,14 @@ internal sealed class GrpcGlobalExceptionHandlerMiddleware
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error occurred while processing gRPC request");
+            if (ex is OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "gRPC request was canceled");
+            }
+            else
+            {
+                _logger.LogError(ex, "Error occurred while processing gRPC request");
+            }
 
             if (context.Response.HasStarted)
             {
@@ -59,6 +66,4 @@ internal sealed class GrpcGlobalExceptionHandlerMiddleware
             await context.Response.WriteAsync(string.Empty);
         }
     }
-
-
 }

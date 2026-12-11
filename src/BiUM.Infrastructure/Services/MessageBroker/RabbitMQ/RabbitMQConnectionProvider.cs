@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 using System;
+using System.Collections.Concurrent;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,9 +17,12 @@ internal sealed class RabbitMQConnectionProvider : IAsyncDisposable
 
     private readonly SemaphoreSlim _consumerConnectionLock = new(1, 1);
     private readonly SemaphoreSlim _publisherConnectionLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, byte> _declaredPublisherExchanges = new(StringComparer.Ordinal);
 
     private IConnection? _consumerConnection;
     private IConnection? _publisherConnection;
+
+    private volatile string? _publisherBlockedReason;
 
     public RabbitMQConnectionProvider(
         IConnectionFactory connectionFactory,
@@ -29,6 +33,18 @@ internal sealed class RabbitMQConnectionProvider : IAsyncDisposable
         _appOptions = appOptionsAccessor.Value;
         _logger = logger;
     }
+
+    public bool IsConsumerConnectionOpen => _consumerConnection?.IsOpen == true;
+
+    public bool IsPublisherConnectionOpen => _publisherConnection?.IsOpen == true;
+
+    public string? PublisherBlockedReason => _publisherBlockedReason;
+
+    public bool IsPublisherExchangeDeclared(string exchange) => _declaredPublisherExchanges.ContainsKey(exchange);
+
+    public void MarkPublisherExchangeDeclared(string exchange) => _declaredPublisherExchanges.TryAdd(exchange, 0);
+
+    public void ClearDeclaredPublisherExchanges() => _declaredPublisherExchanges.Clear();
 
     public async Task<IConnection> GetConsumerConnectionAsync()
     {
@@ -51,6 +67,7 @@ internal sealed class RabbitMQConnectionProvider : IAsyncDisposable
                 try
                 {
                     await _consumerConnection.CloseAsync();
+                    await _consumerConnection.DisposeAsync();
                 }
                 catch (Exception ex)
                 {
@@ -100,6 +117,7 @@ internal sealed class RabbitMQConnectionProvider : IAsyncDisposable
                 try
                 {
                     await _publisherConnection.CloseAsync();
+                    await _publisherConnection.DisposeAsync();
                 }
                 catch (Exception ex)
                 {
@@ -109,11 +127,34 @@ internal sealed class RabbitMQConnectionProvider : IAsyncDisposable
 
             var appName = $"{_appOptions.Environment}-{_appOptions.Domain}";
 
+            ClearDeclaredPublisherExchanges();
+
             _publisherConnection = await _connectionFactory.CreateConnectionAsync(appName);
+            _publisherBlockedReason = null;
 
             _publisherConnection.ConnectionShutdownAsync += (_, args) =>
             {
+                ClearDeclaredPublisherExchanges();
+
                 _logger.LogWarning("RabbitMQ connection shutdown: {Reason}", args.ReplyText);
+
+                return Task.CompletedTask;
+            };
+
+            _publisherConnection.ConnectionBlockedAsync += (_, args) =>
+            {
+                _publisherBlockedReason = string.IsNullOrWhiteSpace(args.Reason) ? "blocked" : args.Reason;
+
+                _logger.LogWarning("RabbitMQ publisher connection blocked by the broker: {Reason}", _publisherBlockedReason);
+
+                return Task.CompletedTask;
+            };
+
+            _publisherConnection.ConnectionUnblockedAsync += (_, _) =>
+            {
+                _publisherBlockedReason = null;
+
+                _logger.LogInformation("RabbitMQ publisher connection unblocked");
 
                 return Task.CompletedTask;
             };

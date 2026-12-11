@@ -86,6 +86,7 @@ public static class DynamicApiEntityParser
             && literal.Token.Value is string s)
         {
             value = s;
+
             return true;
         }
 

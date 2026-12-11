@@ -11,7 +11,7 @@ Bu belge, BiUM içindeki **DomainCrud** (tanım/metadata) ile **runtime CRUD** (
 
 **`DomainDynamicApi*`:** Tanım + runtime yüzeyi etkin; bkz. [Agents.DynamicApi.md](Agents.DynamicApi.md). **`DomainDynamicExport*`:** bkz. [Agents.DynamicExporter.md](Agents.DynamicExporter.md).
 
-**Kısmi güncelleme (HTTP):** `CrudController` — `POST {code}/{partialCode}` (gövdede `Id`). Telafi: `AddSpecializedServices` ile eklenen global `CompensatableApiActionFilter` (telafiye uygun `code` ve gelen istekte boş oturumda yerel `CompensationSessionId`). Ayrıntı: [Agents.Compensation.md](Agents.Compensation.md).
+**Kısmi güncelleme (HTTP):** `CrudController` — `POST {code}/{partialCode}` (gövdede `Id`). Telafi: `ConfigureSpecializedServices` ile eklenen global `CompensatableApiActionFilter` (telafiye uygun `code` ve gelen istekte boş oturumda yerel `CompensationSessionId`). Ayrıntı: [Agents.Compensation.md](Agents.Compensation.md).
 
 ## 2. Şema ve tablo (tanımdan)
 

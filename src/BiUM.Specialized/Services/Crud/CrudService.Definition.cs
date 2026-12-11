@@ -183,6 +183,7 @@ public partial class CrudService
                     .Select(mpc =>
                     {
                         var ccol = crudColsByIdForServices[mpc.CrudColumnId];
+
                         return new SaveCrudServicesColumnDto { Property = ccol.PropertyName, FieldId = ccol.FieldId };
                     })
                     .ToList()
@@ -427,6 +428,7 @@ public partial class CrudService
                             var pu = await DbContext.DomainCrudPartialUpdates
                                 .Include(p => p.Columns)
                                 .FirstOrDefaultAsync(p => p.Id == partialCmd.Id && p.CrudId == domainCrud.Id, cancellationToken);
+
                             if (pu is null)
                             {
                                 break;
@@ -447,6 +449,7 @@ public partial class CrudService
                             var pu = await DbContext.DomainCrudPartialUpdates
                                 .Include(p => p.Columns)
                                 .FirstOrDefaultAsync(p => p.Id == partialCmd.Id && p.CrudId == domainCrud.Id, cancellationToken);
+
                             if (pu is null)
                             {
                                 break;

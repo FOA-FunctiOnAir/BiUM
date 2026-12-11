@@ -215,20 +215,14 @@ public static class RabbitMqServiceCollectionExtensions
 
     internal static ConnectionFactory CreateConnectionFactory(RabbitMqOptions options)
     {
-        var recoverySeconds =
-            options.NetworkRecoveryIntervalSeconds > 0
-                ? options.NetworkRecoveryIntervalSeconds
-                : 5;
-
         var port = options.Port ?? 5672;
         var vhost = string.IsNullOrEmpty(options.VirtualHost) ? "/" : options.VirtualHost;
 
         return new ConnectionFactory
         {
             Uri = new Uri($"amqp://{options.UserName}:{options.Password}@{options.Hostname}:{port}/{vhost}"),
-            AutomaticRecoveryEnabled = true,
-            NetworkRecoveryInterval = TimeSpan.FromSeconds(recoverySeconds),
-            TopologyRecoveryEnabled = true
+            AutomaticRecoveryEnabled = false,
+            TopologyRecoveryEnabled = false
         };
     }
 

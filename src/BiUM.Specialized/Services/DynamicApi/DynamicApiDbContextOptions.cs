@@ -25,12 +25,14 @@ public static class DynamicApiDbContextOptions
         if (string.Equals(databaseType, DynamicApiSchemaRules.DbTypePostgresql, StringComparison.OrdinalIgnoreCase))
         {
             builder.UseNpgsql(connectionString);
+
             return;
         }
 
         if (string.Equals(databaseType, DynamicApiSchemaRules.DbTypeSqlite, StringComparison.OrdinalIgnoreCase))
         {
             builder.UseSqlite(connectionString);
+
             return;
         }
 

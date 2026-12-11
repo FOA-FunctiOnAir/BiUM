@@ -37,6 +37,7 @@ BiUM is modular, allowing you to consume only what you need:
 - **[BiUM.Bolt](src/BiUM.Bolt/README.md)**: A lightweight, specialized data access module for high-performance scenarios, enabling easier database configuration.
 - **[BiUM.Specialized](src/BiUM.Specialized/README.md)**: High-level components for application setup, including API configurations, Interceptors, Mapping, and domain-agnostic services.
 - **[BiUM.Contract](src/BiUM.Contract/README.md)**: Shared Data Transfer Objects (DTOs) and gRPC contracts for inter-service communication.
+- **BiUM.Mapping.AutoMapper / BiUM.Mapping.BiMapper / BiUM.Mapping.Mapster**: mapping engine packages; a service picks exactly one with `<BiUMMappingEngine>` (see `Agents.Mapping.md`).
 
 ## 📦 NuGet Package Installation Guide
 

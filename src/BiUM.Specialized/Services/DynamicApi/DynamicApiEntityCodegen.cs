@@ -109,11 +109,13 @@ public static partial class DynamicApiEntityCodegen
         {
             propertyName = string.Empty;
             clrTypeName = string.Empty;
+
             return false;
         }
 
         propertyName = ToPropertyName(deletedColumn.ColumnName);
         clrTypeName = deletedColumn.ClrTypeName;
+
         return true;
     }
 

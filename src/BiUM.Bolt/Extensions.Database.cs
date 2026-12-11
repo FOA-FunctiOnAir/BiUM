@@ -21,17 +21,13 @@ public static partial class BoltDatabaseExtensions
 
         if (databaseType == DatabaseTypes.PostgreSQL)
         {
-            var connectionStringBuilder = new NpgsqlConnectionStringBuilder(connectionString)
-            {
-                Pooling = true,
-                MinPoolSize = 0,
-                MaxPoolSize = 100,
-                KeepAlive = 30
-            };
+            var npgsqlConnectionString = DatabaseConnectionStrings.ForNpgsql(
+                connectionString,
+                DatabaseConnectionStrings.GetApplicationName(configuration, ".Bolt"));
 
             services.AddDbContext<TDbContext>(options =>
                 options.UseNpgsql(
-                    connectionStringBuilder.ConnectionString,
+                    npgsqlConnectionString,
                     npgsqlOptions =>
                     {
                         var boltMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, BoltMigrations.AssemblySuffix);
@@ -53,7 +49,9 @@ public static partial class BoltDatabaseExtensions
         {
             services.AddDbContext<TDbContext>(options =>
                 options.UseSqlServer(
-                    connectionString,
+                    DatabaseConnectionStrings.ForSqlServer(
+                        connectionString,
+                        DatabaseConnectionStrings.GetApplicationName(configuration, ".Bolt")),
                     sql =>
                     {
                         var boltMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, BoltMigrations.AssemblySuffix);

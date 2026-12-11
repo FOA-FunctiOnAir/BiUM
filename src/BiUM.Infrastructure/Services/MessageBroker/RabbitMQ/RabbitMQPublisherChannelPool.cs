@@ -1,6 +1,7 @@
 using BiUM.Core.Common.Configs;
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
 using System;
 using System.Collections.Concurrent;
 using System.Threading;
@@ -55,15 +56,25 @@ internal sealed class RabbitMQPublisherChannelPool : IAsyncDisposable
             }
             catch
             {
-                // Ignore errors when closing an already closed/bad channel
             }
         }
 
-        var connection = await _connectionProvider.GetPublisherConnectionAsync();
+        try
+        {
+            var connection = await _connectionProvider.GetPublisherConnectionAsync();
 
-        channel = await connection.CreateChannelAsync();
+            channel = await connection.CreateChannelAsync();
 
-        return new RabbitMQPoolChannel(this, channel);
+            channel.ChannelShutdownAsync += OnChannelShutdownAsync;
+
+            return new RabbitMQPoolChannel(this, channel);
+        }
+        catch
+        {
+            Interlocked.Decrement(ref _channelCount);
+
+            throw;
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -82,6 +93,16 @@ internal sealed class RabbitMQPublisherChannelPool : IAsyncDisposable
         }
 
         Interlocked.Exchange(ref _channelCount, 0);
+    }
+
+    private Task OnChannelShutdownAsync(object sender, ShutdownEventArgs args)
+    {
+        if (args.ReplyCode == Constants.NotFound)
+        {
+            _connectionProvider.ClearDeclaredPublisherExchanges();
+        }
+
+        return Task.CompletedTask;
     }
 
     private void ReturnChannel(IChannel channel)

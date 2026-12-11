@@ -145,6 +145,7 @@ public sealed class PlatformActionExecutor : IPlatformActionExecutor
             if (!step.Success)
             {
                 response.AddMessage(step);
+
                 return response;
             }
         }
@@ -167,6 +168,7 @@ public sealed class PlatformActionExecutor : IPlatformActionExecutor
         if (definition.ChannelType == Ids.Parameter.EventChannelType.Values.InternalRabbitMq)
         {
             await _rabbitMqClient.PublishAsync(payload, cancellationToken);
+
             return;
         }
 

@@ -11,7 +11,7 @@ public static class EntityAuditStamper
     {
         StampCorrelation(entity, correlationContext);
 
-        entity.CreatedBy = correlationContext.User?.Id ?? correlationContext.ClientId;
+        entity.CreatedBy = correlationContext.User?.Id ?? correlationContext.ClientId ?? entity.CreatedBy;
         entity.Created = dateTimeService.Today;
         entity.CreatedTime = dateTimeService.TimeNow;
     }
@@ -27,7 +27,10 @@ public static class EntityAuditStamper
 
     private static void StampCorrelation(IBaseEntity entity, CorrelationContext correlationContext)
     {
-        entity.CorrelationId = correlationContext.CorrelationId;
+        if (correlationContext.CorrelationId != Guid.Empty || entity.CorrelationId == Guid.Empty)
+        {
+            entity.CorrelationId = correlationContext.CorrelationId;
+        }
 
         if (entity is ITenantBaseEntity tenantEntity && tenantEntity.TenantId == Guid.Empty && correlationContext.TenantId.HasValue)
         {

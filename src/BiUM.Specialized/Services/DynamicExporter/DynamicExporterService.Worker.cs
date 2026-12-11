@@ -3,6 +3,7 @@ using BiUM.Core.Constants;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Database;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -10,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -52,18 +54,142 @@ public sealed class DynamicExportBackgroundService : BackgroundService
 
 public partial class DynamicExporterService
 {
+    internal const string ExportTimeoutMessage = "export_timeout";
+
+    internal static readonly string InstanceName = Environment.MachineName;
+
+    private static readonly TimeSpan ClaimHeartbeatInterval = TimeSpan.FromMinutes(1);
+
     public async Task ProcessPendingExportsAsync(CancellationToken cancellationToken)
     {
-        var pending = await DbContext.DomainDynamicExportRequests
+        await RequeueStaleExportsAsync(cancellationToken);
+
+        var pendingIds = await DbContext.DomainDynamicExportRequests
+            .AsNoTracking()
             .Where(r => r.Status == Ids.Parameter.DynamicExportRequestStatus.Values.Pending)
             .OrderBy(r => r.Created)
+            .Select(r => r.Id)
             .Take(5)
             .ToListAsync(cancellationToken);
 
-        foreach (var request in pending)
+        foreach (var id in pendingIds)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var request = await TryClaimAsync(id, cancellationToken);
+
+            if (request is null)
+            {
+                continue;
+            }
+
             await ProcessSingleExportAsync(request, cancellationToken);
         }
+    }
+
+    internal async Task RequeueStaleExportsAsync(CancellationToken cancellationToken)
+    {
+        var staleBefore = DateTime.UtcNow.AddMinutes(-Math.Max(1, _options.StaleClaimMinutes));
+        var maxAttempts = Math.Max(1, _options.MaxAttempts);
+        var processing = Ids.Parameter.DynamicExportRequestStatus.Values.Processing;
+        var pending = Ids.Parameter.DynamicExportRequestStatus.Values.Pending;
+        var failed = Ids.Parameter.DynamicExportRequestStatus.Values.Failed;
+
+        _ = await UpdateRequestsAsync(
+            r => r.Status == processing && (r.ClaimedAt == null || r.ClaimedAt < staleBefore) && r.AttemptCount >= maxAttempts,
+            r =>
+            {
+                r.Status = failed;
+                r.ErrorMessage = ExportTimeoutMessage;
+            },
+            s => s
+                .SetProperty(r => r.Status, failed)
+                .SetProperty(r => r.ErrorMessage, ExportTimeoutMessage),
+            cancellationToken);
+
+        _ = await UpdateRequestsAsync(
+            r => r.Status == processing && (r.ClaimedAt == null || r.ClaimedAt < staleBefore) && r.AttemptCount < maxAttempts,
+            r =>
+            {
+                r.Status = pending;
+                r.ClaimedAt = null;
+                r.ClaimedBy = null;
+            },
+            s => s
+                .SetProperty(r => r.Status, pending)
+                .SetProperty(r => r.ClaimedAt, (DateTime?)null)
+                .SetProperty(r => r.ClaimedBy, (string?)null),
+            cancellationToken);
+    }
+
+    internal async Task<DomainDynamicExportRequest?> TryClaimAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        var pending = Ids.Parameter.DynamicExportRequestStatus.Values.Pending;
+        var processing = Ids.Parameter.DynamicExportRequestStatus.Values.Processing;
+
+        var claimed = await UpdateRequestsAsync(
+            r => r.Id == id && r.Status == pending,
+            r =>
+            {
+                r.Status = processing;
+                r.ClaimedAt = now;
+                r.ClaimedBy = InstanceName;
+                r.AttemptCount++;
+            },
+            s => s
+                .SetProperty(r => r.Status, processing)
+                .SetProperty(r => r.ClaimedAt, now)
+                .SetProperty(r => r.ClaimedBy, InstanceName)
+                .SetProperty(r => r.AttemptCount, r => r.AttemptCount + 1),
+            cancellationToken);
+
+        if (claimed != 1)
+        {
+            return null;
+        }
+
+        return await DbContext.DomainDynamicExportRequests.FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+    }
+
+    private async Task<bool> RefreshClaimAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        var processing = Ids.Parameter.DynamicExportRequestStatus.Values.Processing;
+
+        var refreshed = await UpdateRequestsAsync(
+            r => r.Id == id && r.Status == processing && r.ClaimedBy == InstanceName,
+            r => r.ClaimedAt = now,
+            s => s.SetProperty(r => r.ClaimedAt, now),
+            cancellationToken);
+
+        return refreshed == 1;
+    }
+
+    private async Task<int> UpdateRequestsAsync(
+        Expression<Func<DomainDynamicExportRequest, bool>> predicate,
+        Action<DomainDynamicExportRequest> apply,
+        Action<UpdateSettersBuilder<DomainDynamicExportRequest>> setters,
+        CancellationToken cancellationToken)
+    {
+        if (DbContext.Database.IsInMemory())
+        {
+            var requests = await DbContext.DomainDynamicExportRequests.Where(predicate).ToListAsync(cancellationToken);
+
+            foreach (var request in requests)
+            {
+                apply(request);
+            }
+
+            if (requests.Count > 0)
+            {
+                await SaveChangesInUnitOfWorkAsync(cancellationToken);
+            }
+
+            return requests.Count;
+        }
+
+        return await DbContext.DomainDynamicExportRequests.Where(predicate).ExecuteUpdateAsync(setters, cancellationToken);
     }
 
     public async Task ExpireOldExportsAsync(CancellationToken cancellationToken)
@@ -96,9 +222,6 @@ public partial class DynamicExporterService
 
     private async Task ProcessSingleExportAsync(DomainDynamicExportRequest request, CancellationToken cancellationToken)
     {
-        request.Status = Ids.Parameter.DynamicExportRequestStatus.Values.Processing;
-        await SaveChangesInUnitOfWorkAsync(cancellationToken);
-
         try
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -110,10 +233,23 @@ public partial class DynamicExporterService
             int? sourceTotal = null;
 
             var sourceParameters = BuildSourceParameters(request.SourceParameters);
+            var lastHeartbeat = DateTime.UtcNow;
 
             for (var page = 0; page < _options.MaxFetchPages; page++)
             {
                 timeoutCts.Token.ThrowIfCancellationRequested();
+
+                if (DateTime.UtcNow - lastHeartbeat >= ClaimHeartbeatInterval)
+                {
+                    if (!await RefreshClaimAsync(request.Id, timeoutCts.Token))
+                    {
+                        DbContext.DomainDynamicExportRequests.Entry(request).State = EntityState.Detached;
+
+                        return;
+                    }
+
+                    lastHeartbeat = DateTime.UtcNow;
+                }
 
                 var responseJson = await FetchSourcePageAsync(
                     request.SourceUrl,
@@ -191,13 +327,20 @@ public partial class DynamicExporterService
             request.Truncated = truncated;
             request.ErrorMessage = null;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            request.Status = Ids.Parameter.DynamicExportRequestStatus.Values.Pending;
+            request.ClaimedAt = null;
+            request.ClaimedBy = null;
+            request.AttemptCount = Math.Max(0, request.AttemptCount - 1);
+        }
         catch (Exception ex)
         {
             request.Status = Ids.Parameter.DynamicExportRequestStatus.Values.Failed;
             request.ErrorMessage = ex.Message;
         }
 
-        await SaveChangesInUnitOfWorkAsync(cancellationToken);
+        await SaveChangesInUnitOfWorkAsync(CancellationToken.None);
     }
 
     private Task SaveChangesInUnitOfWorkAsync(CancellationToken cancellationToken) =>
@@ -323,6 +466,7 @@ public partial class DynamicExporterService
             }
 
             normalized = converted;
+
             return true;
         }
 

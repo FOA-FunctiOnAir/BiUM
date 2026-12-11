@@ -10,7 +10,7 @@ using BiUM.Infrastructure.MagicOnion.Filters.Server;
 using BiUM.Infrastructure.MagicOnion.Serialization;
 using BiUM.Infrastructure.Services.Authorization;
 using BiUM.Infrastructure.Services.File;
-using BiUM.Specialized.Services.Serialization;
+using BiUM.Infrastructure.Services.Serialization;
 using Grpc.Net.Client;
 using MagicOnion;
 using MagicOnion.Client;
@@ -179,19 +179,6 @@ public static partial class ApplicationExtensions
         builder.Services.AddHealthChecks()
             .AddApplicationLifecycleHealthCheck()
             .AddManualHealthCheck()
-            // .AddResourceUtilizationHealthCheck(o =>
-            // {
-            //     o.CpuThresholds = new ResourceUsageThresholds
-            //     {
-            //         DegradedUtilizationPercentage = 90,
-            //         UnhealthyUtilizationPercentage = 95
-            //     };
-            //     o.MemoryThresholds = new ResourceUsageThresholds
-            //     {
-            //         DegradedUtilizationPercentage = 90,
-            //         UnhealthyUtilizationPercentage = 95
-            //     };
-            // })
             .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live", "ready"]);
 
         builder.Services.AddTelemetryHealthCheckPublisher();

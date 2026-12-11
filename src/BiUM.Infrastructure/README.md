@@ -6,8 +6,8 @@
 ## 🔑 Key Implementations
 
 - **Persistence**: Entity Framework Core base repositories and DbContexts.
-- **Message Broker**: RabbitMQ implementation for `IEventBus` using `MassTransit` or native clients.
-- **Caching**: Redis implementation for `ICacheService` (`StackExchange.Redis`).
+- **Message Broker**: RabbitMQ implementation of `IRabbitMQClient` on `RabbitMQ.Client` (consumer supervisor, batch consuming, publisher channel pool).
+- **Caching**: Redis implementation of `IRedisClient` (`StackExchange.Redis`).
 - **Logging**: OpenTelemetry configuration for Metrics, Tracing, and Logging.
 - **File Services**: HTML to PDF conversion using `SimpleHtmlToPdf`.
 - **Health Checks**: Standardized health checks for dependencies.

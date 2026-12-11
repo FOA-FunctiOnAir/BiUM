@@ -111,7 +111,7 @@ jobs:
             --verbosity minimal
 
       - name: Publish Packages to GitHub NuGet Source
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         run: |
           dotnet nuget push \
             **/*.nupkg \
@@ -120,7 +120,7 @@ jobs:
             --skip-duplicate
 
       - name: Publish Symbols to GitHub NuGet Source
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         run: |
           dotnet nuget push \
             **/*.snupkg \

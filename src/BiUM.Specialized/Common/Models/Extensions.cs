@@ -21,7 +21,6 @@ public static class Extensions
         };
     }
 
-
     public static TranslationBaseEntity ToTranslationEntity(
         this BaseTranslationDto translation,
         Guid recordId,

@@ -16,7 +16,7 @@
 - **Common Services**:
   - `ICrudService`: Generic service for standard CRUD operations.
   - `IFileService`: Abstraction for file handling.
-- **Mapping**: AutoMapper profiles and extensions.
+- **Mapping**: engine-agnostic `IObjectMapper` / `Profile` (see `Agents.Mapping.md`); the engine package (`BiUM.Mapping.AutoMapper`, `BiUM.Mapping.BiMapper`, `BiUM.Mapping.Mapster`) is chosen per service.
 
 ## 📦 Usage
 
@@ -24,16 +24,18 @@
 In `Program.cs`:
 
 ```csharp
-// Registers Infrastructure, Specialized services, and configurations
-services.AddSpecializedServices(configuration);
-services.AddInfrastructureAdditionalServices(configuration, assembly);
+builder.ConfigureCoreServices();
+builder.ConfigureInfrastructureServices();
+builder.ConfigureSpecializedServices();
+builder.ConfigureSpecializedHost();
 ```
 
 ### 2. Application Middleware
 In `Program.cs`:
 
 ```csharp
-app.UseSpecialized(); // Sets up ExceptionHandler, Swagger, HealthChecks, etc.
+app.UseInfrastructure();
+app.UseSpecialized();
 ```
 
 ### 3. Database Initialization

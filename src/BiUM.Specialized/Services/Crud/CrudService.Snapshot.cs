@@ -74,6 +74,7 @@ public partial class CrudService
     {
         // M-7: skip re-fetch when the caller already loaded navigation properties.
         DomainCrudVersion? versionForMaps;
+
         if (version.DomainCrudVersionColumns is not null && version.DomainCrud is not null)
         {
             versionForMaps = version;

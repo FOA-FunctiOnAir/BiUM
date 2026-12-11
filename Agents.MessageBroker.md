@@ -119,12 +119,34 @@ public partial class CompensationSessionFinalizedEvent : BaseEvent
 
 İş sırası ve yeniden teslim gereksinimleri DLX / retry parametreleriyle yönetilmelidir.
 
+### 3.4. Paylaşılan yayın olayları (`Broadcast = true`)
+
+Olay tipi BiUM.Core'da paylaşılıyor ve yayımcı ms'in kendisi de dahil **her** dinleyen ms'in bir kopya alması gerekiyorsa `[Event(Exchange = "<yayımcı domain>", Broadcast = true)]` kullanılır (ör. `LicenseChangedEvent`, `ResourceServiceMapChangedEvent`; bkz. [Agents.Licensing.md](Agents.Licensing.md) §7).
+
+- **Yayın**: `PublishAsync` her zaman **fanout** `{exchange}.{event_snake}`'e basar (yayımcının `BiAppOptions.Domain`'i `Exchange` ile aynı olsa bile Seçenek 3 doğrudan yoluna düşmez).
+- **Tüketim**: her ms (yayımcı dahil) Seçenek 2 gibi bağlanır: kuyruk `{subscriberDomain}.{exchange}.{event_snake}`. Bir ms'in pod'ları aynı kuyruğu paylaşır (mesaj ms başına bir pod'a gider).
+- `PublishToDomainAsync` bu tiplerde kullanılmaz (`Exchange` dolu → `InvalidOperationException`).
+
+```csharp
+[Event(Exchange = "subscription", Broadcast = true)]
+[MemoryPackable]
+public partial class LicenseChangedEvent : BaseEvent
+{
+    public Guid HolderId { get; set; }
+}
+```
+
+### 3.5. Aynı olay için birden çok handler
+
+Bir ms'te aynı olay için birden fazla `IEventHandler<T>` varsa (ör. BiUM'un `LicenseCacheEventHandler`'ı + ms'in kendi handler'ı) tek kuyruk açılır ve her mesajda **hepsi** sırayla çalışır (`RabbitMQClient.DispatchToHandlersAsync`, aynı DI scope ve aynı unit of work). Biri hata verirse mesaj normal retry / DLX yoluna gider ve tekrarında hepsi yeniden çalışır; handler'lar idempotent olmalıdır. Eskiden yalnız son kaydedilen handler çalışıyordu. Toplu (`IBatchEventHandler<T>`) tüketimde değişiklik yoktur.
+
 ## 4. Yayın özeti (`PublishAsync`)
 
 > Bölüm 3 seçenek tablosu bu sınıfla senkron tutulmalıdır; **özel tür dalları** güncellenirse burası ve birim testler güncellenir.
 
 - **`CompensationSessionFinalizedEvent`**: genel doğrudan dala düşmez; **`PublishCompensationSessionFinalizedFanoutAsync`** (**fanout**).
 - **`Exchange` boş (Seçenek 1 yayını):** **`fanout`** **`{publisherDomain}.{event_snake}`**.
+- **`Broadcast = true` ve `Exchange` dolu:** **`fanout`** **`{exchange}.{event_snake}`** (§3.4).
 - **`Exchange` dolu (Seçenek 3 doğrudan yol):** **`direct`** **`{exchange}`**, **`routingKey = {exchange}.{event_snake}`**.
 - **`BasicProperties`**: kalıcı mesaj, `MessageId`, AMQP `CorrelationId` = `CorrelationContext.CorrelationId`, timestamp.
 - **Header’lar:**
@@ -197,9 +219,30 @@ public class CustomerEventHandler : IEntityEventHandler<CustomerEventModel>
 
 ## 4.2. Tüketici eşzamanlılığı (`ConsumerConcurrency`)
 
-- `[Event(Exchange = "x", ConsumerConcurrency = 16)]`: `StartConsumingAsync` bu event için kanalı `CreateChannelOptions(consumerDispatchConcurrency: N)` ile açar ve `BasicQos(prefetchCount: N)` uygular; pod başına aynı anda N mesaj işlenir.
-- Varsayılan `1` (eski davranış: kanal başına seri işleme, prefetch sınırsız).
+- `[Event(Exchange = "x", ConsumerConcurrency = 16)]`: `StartConsumingAsync` bu event için kanalı `CreateChannelOptions(consumerDispatchConcurrency: N)` ile açar; pod başına aynı anda N mesaj işlenir. Varsayılan `1` (kanal başına seri işleme).
+- **Prefetch her tüketici kanalında uygulanır** (`BasicQos`): sırayla `[Event(PrefetchCount = n)]` → `RabbitMQOptions:<profil>:PrefetchCount` → varsayılan **100**. Sonuç hiçbir zaman `ConsumerConcurrency`'den, toplu tüketimde `BatchSize * 2`'den küçük olmaz. Eskiden concurrency 1 iken prefetch sınırsızdı; kuyruk birikince tüm mesajlar pod belleğine akıp OOM'a yol açıyordu (Observability 2026-12).
 - Uzun süren ve paralel işlenebilen iş bandları için kullanılır (ör. EnergyTracking `CollectBucketEvent`). Handler’lar thread-safe olmalı; her mesaj kendi DI scope’unda çalışır.
+
+## 4.4. Toplu tüketim (`IBatchEventHandler<T>`)
+
+- İsteğe bağlı: bir event için `IEventHandler<T>` yerine `IBatchEventHandler<T>` (`BiUM.Core.MessageBroker`) yazılırsa o event'in kuyruğu toplu tüketilir; aynı event için hem tekli hem toplu handler varsa yalnız toplu olan tüketilir (`RabbitMQUtils.GetConsumableHandlers`). Kayıt tekli handler'lar gibi otomatik (`AddRabbitMQEventHandlers`).
+- İmza: `Task HandleAsync(IReadOnlyList<EventEnvelope<T>> events, CancellationToken)`; `EventEnvelope<T>(Event, CorrelationContext)` her mesajın kendi bağlamını taşır. Handler çalışırken ambient `CorrelationContext` **`Empty`**'dir; tenant / correlation / kullanıcı bilgisini event'ten veya zarftan alıp entity'ye kendiniz yazın (`EntityAuditStamper` bağlam boşken entity'deki `CorrelationId` / `CreatedBy` / `TenantId` değerini korur).
+- Ayarlar: `[Event(BatchSize = 500, BatchWindowMs = 1000)]` (varsayılanlar; `BatchSize` en fazla 5000). Tampon `BatchSize`'a ulaşınca ya da ilk mesajdan itibaren `BatchWindowMs` dolunca boşaltılır (`RabbitMQBatchBuffer`).
+- İşleme: tek DI scope + `ITransactionalUnitOfWorkRunner` ile bir çağrı; başarıda son delivery tag için `BasicAck(multiple: true)`. Toplu çağrı hata verirse mesajlar **tek tek** yeniden denenir (her biri tek elemanlı listeyle); yine başarısız olan mesaj normal retry / DLX yoluna gider (`HandleMessageErrorAsync`). Handler bu yüzden tek elemanlı listeyle de doğru çalışmalı.
+- Kullananlar: Observability `ServiceCalledEvent`, Audit `AuditLogEvent`.
+
+## 4.5. Tüketici kurtarma ve sağlık kontrolü
+
+- RabbitMQ.Client'ın otomatik bağlantı / topoloji kurtarması **kapalıdır** (`AutomaticRecoveryEnabled = false`, `TopologyRecoveryEnabled = false`); kurtarma BiUM'dadır.
+- Her tüketici (`StartConsumingAsync`, entity event abonelikleri) `RabbitMQConsumerRegistration` olarak saklanır; ilk başlatma başarısız olsa da kayıt kalır. `RabbitMQListenerService` her `NetworkRecoveryIntervalSeconds` (varsayılan 5 sn) `IRabbitMQConsumerSupervisor.EnsureConsumersAsync` çağırır: kanalı kapalı, tüketicisi durmuş (`IsRunning` false) ya da bağlantısı kopmuş oturumlar kapatılıp yeniden kurulur (gerekirse bağlantı yeniden açılır). Başarısız denemeler üstel geri çekilmeyle tekrar edilir: 1, 2, 4… sn, en fazla `ConsumerRecoveryMaxDelaySeconds` (varsayılan 30).
+- `RabbitMQHealthCheck` (yalnız `ready` etiketi; liveness'ta yok) **bağlantı açmaz**; tüketici durumunu ve yayıncı bağlantısını okur: hepsi aktif → Healthy; yayıncı bağlantısı broker tarafından bloklu (`connection.blocked`, bellek/disk alarmı) → Degraded; pasif tüketici var → Degraded; en eski pasif tüketici `ConsumerUnhealthyAfterSeconds` (varsayılan 300) süredir kurtarılamadıysa → Unhealthy (pod ready'den düşer, yeniden başlatılmaz). Veri: `consumers`, `inactiveConsumers`, `consumerConnectionOpen`, `publisherConnectionOpen`, `publisherBlockedReason`, `inactiveSeconds`. Eskiden sağlık kontrolü kopan bağlantıyı tüketicisiz yeniden açıyor, tüketiciler hiç geri gelmiyordu.
+
+## 4.6. Yayın (publish) dayanıklılığı
+
+- `RabbitMQPublisherChannelPool`: kullanımdaki kanal sayacı, bağlantı/kanal açılamazsa geri azaltılır (eskiden her başarısız denemede bir yer kalıcı kayboluyor, `ChannelPoolCapacity` dolunca tüm yayınlar "capacity exceeded" ile düşüyordu).
+- Her yayın (`ExchangeDeclareAsync` + `BasicPublishAsync`) çağıranın token'ına bağlı ve `PublishTimeoutSeconds` (varsayılan 15) ile sınırlı bir token kullanır; broker bağlantıyı blokladığında yayın sonsuza kadar asılı kalmaz, `OperationCanceledException` ile düşer.
+- Exchange tanımı önbelleği: yayın tarafında (`PublishAsync` direct, fanout broadcast, compensation fanout) bir exchange bir kez `ExchangeDeclareAsync` ile tanımlandıktan sonra `RabbitMQConnectionProvider` içindeki kümeye eklenir ve sonraki yayınlarda declare atlanır (her yayında broker'a fazladan bir gidiş-dönüş yok). Küme yayıncı bağlantısı kapanınca / yeniden açılınca ve bir yayıncı kanalı `404 NOT_FOUND` ile kapanınca (exchange dışarıdan silindi) temizlenir. Tüketici tarafındaki declare'ler önbelleğe alınmaz.
+- Yayıncı bağlantısında `ConnectionBlockedAsync` / `ConnectionUnblockedAsync` dinlenir: bloklanınca uyarı logu + sağlık kontrolünde `publisherBlockedReason`; kalkınca bilgi logu.
 
 ## 5. Bağlam
 

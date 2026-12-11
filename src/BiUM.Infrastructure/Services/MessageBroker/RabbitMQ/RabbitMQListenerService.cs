@@ -31,12 +31,14 @@ internal sealed class RabbitMQListenerService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken cancellationToken)
     {
-        if (!_rabbitMqOptionsMonitor.Get(RabbitMqOptions.DefaultClientKey).Enable)
+        var options = _rabbitMqOptionsMonitor.Get(RabbitMqOptions.DefaultClientKey);
+
+        if (!options.Enable)
         {
             return;
         }
 
-        foreach (var (_, @interface, @event) in RabbitMQUtils.GetAllHandlers())
+        foreach (var (_, @interface, @event) in RabbitMQUtils.GetConsumableHandlers(RabbitMQUtils.GetAllHandlers()))
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -54,9 +56,9 @@ internal sealed class RabbitMQListenerService : BackgroundService
 
                 _logger.LogInformation("Started consuming events for {EventType}", @event.Name);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                _logger.LogError(ex, "Failed to start consuming events for {EventType}", @event.Name);
+                _logger.LogError(ex, "Failed to start consuming events for {EventType}; the consumer supervisor will retry", @event.Name);
             }
         }
 
@@ -77,17 +79,60 @@ internal sealed class RabbitMQListenerService : BackgroundService
                     subscription.Entity,
                     subscription.Kind);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(
                     ex,
-                    "Failed to start consuming entity events {Domain}.{Entity}.{Kind}",
+                    "Failed to start consuming entity events {Domain}.{Entity}.{Kind}; the consumer supervisor will retry",
                     subscription.SourceDomain,
                     subscription.Entity,
                     subscription.Kind);
             }
         }
 
+        await SuperviseAsync(options, cancellationToken);
+    }
+
+    private async Task SuperviseAsync(RabbitMqOptions options, CancellationToken cancellationToken)
+    {
+        if (_rabbitMqClient is not IRabbitMQConsumerSupervisor supervisor)
+        {
+            await WaitUntilStoppedAsync(cancellationToken);
+
+            return;
+        }
+
+        var interval = TimeSpan.FromSeconds(Math.Max(1, options.NetworkRecoveryIntervalSeconds));
+
+        using var timer = new PeriodicTimer(interval);
+
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                try
+                {
+                    await supervisor.EnsureConsumersAsync(cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "RabbitMQ consumer supervision failed");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+
+        _logger.LogInformation("RabbitMQListenerService cancellation requested");
+    }
+
+    private async Task WaitUntilStoppedAsync(CancellationToken cancellationToken)
+    {
         try
         {
             await Task.Delay(Timeout.Infinite, cancellationToken);

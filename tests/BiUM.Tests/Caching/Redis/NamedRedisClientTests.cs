@@ -70,6 +70,7 @@ public sealed class NamedRedisClientTests
         var services = new ServiceCollection();
         AddTestCoreServices(services, config);
         services.AddBiUMRedisClients(config);
+
         if (includeGateway)
         {
             services.AddBiUMRedisClients(config, GatewayClientKey);

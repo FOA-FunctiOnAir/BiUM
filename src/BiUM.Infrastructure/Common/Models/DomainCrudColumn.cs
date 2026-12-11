@@ -28,7 +28,6 @@ public class DomainCrudColumn : BaseEntity
     [Column("SORT_ORDER")]
     public int SortOrder { get; set; }
 
-
     [ForeignKey(nameof(CrudId))]
     [JsonIgnore]
     public DomainCrud DomainCrud { get; private set; } = null!;

@@ -41,6 +41,7 @@ public sealed class CompensatableApiActionFilterTests
         await filter.OnActionExecutionAsync(executing, () =>
         {
             called = true;
+
             return Task.FromResult(new ActionExecutedContext(actionContext, [], controllerStub));
         });
 
@@ -82,10 +83,21 @@ public sealed class CompensatableApiActionFilterTests
             new Dictionary<string, object?>(),
             controllerStub);
 
-        await filter.OnActionExecutionAsync(executing, () =>
-            Task.FromResult(new ActionExecutedContext(actionContext, [], controllerStub)));
+        var called = false;
 
-        // Strict mocks: neither CommitSessionAsync nor RollbackSessionAsync should be called.
+        await filter.OnActionExecutionAsync(executing, () =>
+        {
+            called = true;
+
+            return Task.FromResult(new ActionExecutedContext(actionContext, [], controllerStub));
+        });
+
+        Assert.True(called);
+        compensation.Verify(c => c.CommitSessionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        compensation.Verify(c => c.RollbackSessionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.False(httpContext.Items.ContainsKey(CompensatableApiActionFilter.PendingFinalizeEventKey));
+        Assert.False(httpContext.Items.ContainsKey(CompensatableApiActionFilter.CompensationSessionIdItemsKey));
+        Assert.Equal(incomingSession, accessor.CorrelationContext!.CompensationSessionId);
     }
 
     [Fact]

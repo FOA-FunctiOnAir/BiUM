@@ -5,6 +5,7 @@ using BiUM.Core.Constants;
 using Grpc.Core;
 using MagicOnion;
 using MagicOnion.Server;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -50,7 +51,14 @@ public class GlobalApiResponseFilter : MagicOnionFilterAttribute
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "An unhandled exception occurred while processing gRPC request. Method: {Method}.", context.MethodInfo.Name);
+            if (ex is OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "A gRPC request was canceled. Method: {Method}.", context.MethodInfo.Name);
+            }
+            else
+            {
+                _logger.LogError(ex, "An unhandled exception occurred while processing gRPC request. Method: {Method}.", context.MethodInfo.Name);
+            }
 
             var responseFactory = _responseFactoryCache.GetOrAdd(context.MethodInfo, CreateResponseFactory);
 
@@ -65,6 +73,28 @@ public class GlobalApiResponseFilter : MagicOnionFilterAttribute
                 throw;
             }
         }
+
+        MarkFailedApiResponse(context);
+    }
+
+    private static void MarkFailedApiResponse(ServiceContext context)
+    {
+        if (context.GetRawResponse() is not ApiResponse { Success: false } response)
+        {
+            return;
+        }
+
+        MarkFailedApiResponse(context.CallContext.GetHttpContext(), response);
+    }
+
+    internal static void MarkFailedApiResponse(HttpContext? httpContext, object? response)
+    {
+        if (httpContext is null || response is not ApiResponse { Success: false })
+        {
+            return;
+        }
+
+        httpContext.Items[HttpContextItemKeys.ApiResponseFailed] = true;
     }
 
     private static Func<ServiceContext, Exception, bool, object>? CreateResponseFactory(MethodInfo methodInfo)

@@ -10,10 +10,12 @@ using BiUM.Infrastructure.Common.Models;
 using BiUM.Infrastructure.Common.Services;
 using BiUM.Specialized.Compensation;
 using BiUM.Specialized.Database;
+using BiUM.Specialized.Services.Licensing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -74,6 +76,7 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
         InterceptionResult<int> result)
     {
         EnsureNotSavingOnHttpGet(eventData.Context);
+        EnforceLicenseCapacityAsync(eventData.Context, CancellationToken.None).GetAwaiter().GetResult();
         CollectTranslationChanges(eventData.Context);
 
         // L-6: compute ChangeTracker entries once and pass to both methods.
@@ -100,6 +103,7 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
         CancellationToken cancellationToken = default)
     {
         EnsureNotSavingOnHttpGet(eventData.Context);
+        await EnforceLicenseCapacityAsync(eventData.Context, cancellationToken);
         CollectTranslationChanges(eventData.Context);
 
         // L-6 + M-3: single ChangeTracker scan; async path uses ApplyAsync (no sync-over-async).
@@ -153,6 +157,23 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
         ClearBuffers();
 
         return base.SaveChangesFailedAsync(eventData, cancellationToken);
+    }
+
+    private Task EnforceLicenseCapacityAsync(DbContext? dbContext, CancellationToken cancellationToken)
+    {
+        if (dbContext is not BaseDbContext)
+        {
+            return Task.CompletedTask;
+        }
+
+        var enforcer = _serviceProvider.GetService<LicenseCapacityEnforcer>();
+
+        if (enforcer is null || !enforcer.HasRegistrations)
+        {
+            return Task.CompletedTask;
+        }
+
+        return enforcer.EnforceAsync(dbContext, cancellationToken);
     }
 
     private void ClearBuffers()

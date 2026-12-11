@@ -9,7 +9,6 @@ public class GeneratorColumnFeatureAttribute : Attribute
 {
     public IReadOnlyCollection<EntityColumnFeatures> Features { get; }
 
-
     public GeneratorColumnFeatureAttribute()
     {
         Features = [EntityColumnFeatures.None];

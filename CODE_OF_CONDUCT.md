@@ -30,7 +30,7 @@ This document defines the **Technical Standards and Rules of Engagement** for co
 
 ### 3.2. Project Structure
 - **`BiUM.Core`**: Interfaces, Exceptions, Base DTOs. No heavy dependencies.
-- **`BiUM.Infrastructure`**: Concrete implementations (EF Core, MassTransit).
+- **`BiUM.Infrastructure`**: Concrete implementations (EF Core, RabbitMQ.Client, Redis, OpenTelemetry).
 - **`BiUM.Bolt`**: Lightweight, high-performance implementations.
 
 ## 4. Testing Standards

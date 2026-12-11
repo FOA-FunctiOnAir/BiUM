@@ -1,0 +1,101 @@
+# Agents.Licensing.md — Platform licensing in BiUM
+
+BiUM gives every microservice the licence checks of the platform licensing system (licence holder = customer id; corporate tenant id = the firm's customer id, individual tenant id = the person's customer id). The licence catalogue, orders and payments live in **BiApp.Subscription**; BiUM only reads entitlements and enforces capacity / quota limits.
+
+## 1. Core types (`BiUM.Core.Licensing`)
+
+| Type | Purpose |
+|------|---------|
+| `LicenseStatus` (`None`, `Active`, `ReadOnly`, `Suspended`, `Passive`) | Holder status. `None` = no subscription row → treated like Free with no packages (no limits). |
+| `LicenseScope` (`Holder`, `HolderApplication`, `User`, `UserApplication`) | Quota counter scope. |
+| `LicenseQuotaPeriod` (`Monthly = 0`, `Daily = 1`) | Quota counter period. |
+| `CapacityExceededBehavior` (`Reject`, `MarkPending`) | What a capacity registration does when the limit is exceeded. |
+| `LicenseHolderType` (`Corporate`, `Individual`) | |
+| `HolderEntitlements` | `HolderId`, `HolderType`, `Status`, `StatusValidUntil` (UTC), `NextStatus`, `PackageIds`, `FlagFeatures`, `Limits` (`EntitlementLimit { FeatureCode, ApplicationId?, Quantity, Scope?, Period? }`, `Period` null = `Monthly`, already summed per feature/application; an application entry is the full limit for that application), `ApplicationPackages` (`EntitlementPackage { PackageId, ApplicationId }` — packages of application-scoped products, bought per application; default empty, old JSON without it still deserializes). `HolderEntitlements.Empty(holderId)`. |
+| `HolderEntitlementsExtensions` | `GetEffectiveStatus(utcNow)` (after `StatusValidUntil` the `NextStatus` — or the next step of Active → ReadOnly → Suspended → Passive — is effective), `FindLimitEntry` / `FindLimit(featureCode, applicationId)` (application entry, else general entry, else `null`), `GetLimit` (`FindLimit ?? 0`), `GetEffectiveQuotaScope(featureCode, applicationId, requestedScope)` (matched entry's `Scope` ?? requested), `HasPackage(packageId, applicationId)` (`PackageIds` contains it, or `ApplicationPackages` has the pair for that application — Gateway / Configuration / any package check must use this with the request application id instead of `PackageIds.Contains`), `HasFlagFeature`, `GetStatusDeniedMessageCode(status, writeOperation)`, `IsUnlimited(limit)` (`Quantity < 0` = unlimited). |
+| `LicenseLimitEvaluator` | `Evaluate(featureCode, limit?, used, requested)` (`null` limit → `license_feature_required`, over limit → `license_limit_exceeded`), `EvaluateStatus(featureCode, status, writeOperation)`. |
+| `LicensePackageContent` / `LicensePackageResource` | Package → screens (`ResourceId`) and optional actions (`ActionId` null = whole screen). |
+| `LicenseCheckResult` | `Allowed`, `FeatureCode`, `Limit`, `Used`, `MessageCode`; `Allow(...)` / `Deny(...)`. |
+| `ILicenseService` | `GetEntitlementsAsync`, `GetPackageContentsAsync`, `CheckCapacityAsync`, `CheckQuotaAsync`, `ConsumeQuotaAsync`, `HasFeatureAsync`, `InvalidateAsync`. |
+| `LicenseException(LicenseCheckResult)` | Thrown by the capacity check; mapped to HTTP 402 (§5). |
+| `[LicenseQuota(featureCode, scope)] { Amount = 1 }` | Endpoint quota (§4). |
+| `ILicensePendingEntity { bool LicensePending }` | Required for `MarkPending`. |
+| `LicenseUsageDto { FeatureCode, Used }` | `GET /api/base/License/GetUsage`. |
+| `LicenseMessageCodes` | `license_limit_exceeded`, `license_feature_required`, `license_read_only`, `license_suspended`, `license_passive`, `license_usage_access_denied`. Translations are seeded by BiUM in every ms (`LicenseTranslationSeedData`, an `IBiUMTranslationSeedSource`). |
+| `LicenseCacheKeys` | Redis keys, TTLs and quota key/expiry (§2, §4). |
+| `LicenseCheckSuppressionScope` | `using (LicenseCheckSuppressionScope.Begin())` skips capacity checks (admin tools, backfills). Capacity checks are also skipped while `EntityEventSuppressionScope` is active (seed, Bolt equalize). |
+
+Feature codes are not BiUM constants; each ms keeps its own `LicenseCodes` class.
+
+Holder resolution: `CorrelationContext.TenantId`. `Guid.Empty` and the System tenant (`Ids.Customer.System.Id`) are exempt from capacity and quota checks (`LicenseService.IsExemptHolder`).
+
+## 2. Entitlement source and caches
+
+- Redis `biapp:subscription:holder-entitlements:{holderId}` (JSON `HolderEntitlements`, TTL 12 h) → miss: Subscription `GET GetFwHolderEntitlements?holderId=` through `IHttpClientsService.CallService` with `Ids.Service.SubscriptionGetFwHolderEntitlements` → written to Redis.
+- Redis `biapp:subscription:package-contents` (JSON list, TTL 12 h) → miss: `Ids.Service.SubscriptionGetFwPackageContents`.
+- `LicenseEntitlementStore` (singleton): pod memory copy 60 s (`IMemoryCache`), single-flight per key (concurrent callers share one load), Redis and HTTP failures are logged and return `null` (nothing is cached). The HTTP call runs in its own DI scope through `ILicenseEntitlementSource` (`HttpLicenseEntitlementSource`; tests replace it).
+- Status is evaluated at read time with `GetEffectiveStatus(IDateTimeService.Now)`, so time-based transitions do not depend on TTLs.
+- When entitlements cannot be read (Subscription down, Redis down and HTTP failing) capacity and quota checks **fail open** (allowed + warning log). `GetEntitlementsAsync` then returns `HolderEntitlements.Empty(holderId)` without caching it.
+- Without Redis (`RedisOptions:Default:Enable` false) entitlements come from HTTP + memory only, and quotas cannot be counted (allowed + warning).
+
+## 3. Capacity (`AddLicenseCapacity<TEntity>`)
+
+```csharp
+services.AddLicenseCapacity<TenantCustomer>(LicenseCodes.UserCount, c => c.Active && c.Type == Personnel);
+services.AddLicenseCapacity<Meter>(LicenseCodes.EnergyMeter, m => m.Active, m => m.CustomerId, CapacityExceededBehavior.MarkPending);
+```
+
+- Namespace `Microsoft.Extensions.DependencyInjection` (`LicenseServiceCollectionExtensions`). `holder` defaults to `TenantId` (entity must be a `TenantBaseEntity`, else `ArgumentException`); for an added row with an empty `TenantId` the request tenant is used. `MarkPending` requires `TEntity : ILicensePendingEntity` (else `ArgumentException`).
+- Several registrations may share a feature code; their counts are summed.
+- Enforcement: `EntitySaveChangesInterceptor.SavingChanges(Async)` calls `LicenseCapacityEnforcer` **before** audit stamping and entity events, only for `BaseDbContext` contexts that map the entity. A row is *counted* when it is not deleted, the filter is true and it is not `LicensePending`. Rows that become counted in this save (added, filter turned true, pending cleared, holder changed) are *arriving*; rows that stop being counted (deleted, deactivated, moved) are *leaving*.
+- Per holder and feature: `IDistributedLock` `license-capacity:{holderId}:{featureCode}` (30 s acquire timeout) → entitlements → status gate (ReadOnly / Suspended / Passive → `LicenseException` with that code) → `used = DB count (filter, holder, not pending) − leaving` → `LicenseLimitEvaluator.Evaluate(limit, used, arriving)`.
+- Over the limit: `Reject` → `LicenseException` (`license_limit_exceeded`, or `license_feature_required` when the holder has no limit entry); `MarkPending` → the first `limit − used` arriving rows are saved normally, the rest with `LicensePending = true` (not counted). A pending row becomes active when the ms clears `LicensePending` and the limit allows it (otherwise it stays pending).
+- The lock handles are kept by the scoped `LicenseCapacityLockScope` until the DI scope ends (after `RequestTransactionMiddleware` / `TransactionalUnitOfWorkRunner` commit), so concurrent requests count committed rows. Long-lived scopes keep the lock longer.
+- Limit lookup uses the request `ApplicationId` (application entry first, then general).
+- `ILicenseService.CheckCapacityAsync(featureCode, requested, holderId)` runs the same evaluation without saving (DB count through `IDbContext`).
+
+## 4. Quota (`[LicenseQuota]`, `ConsumeQuotaAsync`)
+
+- Key `biapp:subscription:quota:{featureCode}:{holderId}:{applicationId|-}:{userId|-}:{period}` (`LicenseCacheKeys.Quota(featureCode, scope, holder, app, user, utcNow, period)`; the application part is filled for `HolderApplication` / `UserApplication`, the user part for `User` / `UserApplication`). Period part = `yyyyMM` (`Monthly`) or `yyyyMMdd` (`Daily`, rolls over at UTC midnight), taken from the matched limit entry's `Period` (null = `Monthly`); the overloads without `period` are monthly. Counter via `IRedisClient.IncrementAsync(key, amount, expiry)` (new `INCRBY` overload), expiry (`LicenseCacheKeys.QuotaExpiry(utcNow, period)`) = end of period + 35 days (monthly) / + 2 days (daily). Check and consume use the same key.
+- Limit = `FindLimitEntry(featureCode, request ApplicationId)` (application entry when present, else general).
+- Effective scope = the matched entry's `Scope` (written by Subscription from `LicenseAddon.QuotaScope`) ?? the `[LicenseQuota]` / call scope; the counter key is built from the effective scope. E.g. entry `Scope = Holder` → one firm-wide counter even if the endpoint says `UserApplication`; entry `Scope = User` → per-user counters.
+- `CheckQuotaAsync`: status gate (ReadOnly also rejects, Suspended / Passive reject) + `counter + amount <= limit`. `ConsumeQuotaAsync`: status gate, then increments and returns `Used` = new counter value (`Allowed` false when the new value exceeds the limit).
+- `LicenseQuotaActionFilter` (global MVC filter): for actions / controllers with `[LicenseQuota]` it checks every attribute before the action (not allowed → HTTP 402 result, action does not run) and consumes after the action only when the result is an `ObjectResult` carrying a successful `ApiResponse` with status < 400. Variable amounts (tokens) call `ConsumeQuotaAsync` directly.
+- Counters are state, not cache: Subscription must add `services.AddBoltCacheKeep("biapp:subscription:quota:*")` if Bolt cache cleanup runs there.
+
+## 5. HTTP 402 mapping
+
+- `LicenseException.ToStatusCode()` = 402. The body is `ApiResponse<LicenseCheckResult>` (`LicenseApiResponse.Create`): one error message with `Code` = `MessageCode` (text translated when `ITranslationService` is available, otherwise the code) and `Value = { allowed: false, featureCode, limit, used, messageCode }` for the upgrade dialog.
+- `LicenseExceptionFilter` (global MVC exception filter) handles exceptions from actions / MediatR handlers / `SaveChanges`, translates the message and sets `ApiResponseTransactionRollbackFilter.RollbackRequestedKey` so the request transaction rolls back. The `UseInfrastructure` exception handler maps a `LicenseException` that escapes MVC the same way (untranslated message).
+
+## 6. Usage endpoint
+
+`GET /api/base/License/GetUsage?holderId=` (`LicenseController`, `[ServiceCatalog(false)]`) → `ApiResponse<List<LicenseUsageDto>>`, one entry per registered feature code (count = not pending, filter true, holder). `holderId` defaults to the request tenant. Allowed when the request tenant is System, the request has an application client (`CorrelationContext.ClientId`) or the tenant is the holder itself; otherwise `license_usage_access_denied`. Subscription calls it per ms through the target-microservice overloads of `IHttpClientsService` (`Get<List<LicenseUsageDto>>("/api/base/License/GetUsage", targetMicroserviceId, …)`).
+
+## 7. Events and cache invalidation
+
+Events live in `BiUM.Core.MessageBroker.Events` (MemoryPack, `BaseEvent`) and use `[Event(Exchange = "<publisher>", Broadcast = true)]` (see [Agents.MessageBroker.md](Agents.MessageBroker.md) §3.4): published to fanout `{exchange}.{event_snake}`, every consuming ms gets its own queue `{subscriberDomain}.{exchange}.{event_snake}` — including the publisher itself.
+
+| Event | Exchange | Fields |
+|-------|----------|--------|
+| `LicenseChangedEvent` | subscription | `HolderId` |
+| `LicenseStatusChangedEvent` | subscription | `HolderId`, `Status`, `StatusValidUntil`, `NextStatus` |
+| `LicenseCatalogChangedEvent` | subscription | — |
+| `InvoiceRequestedEvent` (+ `InvoiceRequestedLine`) | subscription | `OrderId`, `HolderId`, `HolderType`, `ExchangeRate`, `SubtotalTry`, `VatTotalTry`, `TotalTry`, `PaidAt`, `Lines { Description, Quantity, UnitPriceTry, VatRate, TotalTry }` |
+| `UserSessionStartedEvent` | authentication | `UserId`, `TenantId`, `ApplicationId` |
+| `ResourceServiceMapChangedEvent` | configuration | `ResourceId` |
+| `AuthorizationCacheChangedEvent` | configuration | `AccessPointId?`, `UserId?`, `ApplicationClientId?` |
+
+`LicenseCacheEventHandler` (BiUM.Specialized, registered automatically in every ms with RabbitMQ) removes the Redis key and the pod memory copy on `LicenseChangedEvent` / `LicenseStatusChangedEvent` (holder) and `LicenseCatalogChangedEvent` (package contents). One pod per ms receives each message; other pods' memory copies expire within 60 s. A ms may add its own `IEventHandler<>` for the same events: all handlers registered for an event run for each message.
+
+## 8. Registration
+
+- `ConfigureSpecializedServices` calls `services.AddBiUMLicensing()` (store, `ILicenseService`, usage service, capacity enforcer + lock scope, translation seed) and adds `LicenseQuotaActionFilter` + `LicenseExceptionFilter` to MVC. No ms code is needed; only `AddLicenseCapacity<TEntity>(…)` and `[LicenseQuota]` are opt-in.
+- `Ids.Service.Subscription*` / `Ids.Service.Configuration*` hold the fixed SERVICE ids of the licensing endpoints.
+
+## 9. Files
+
+- Core: `src/BiUM.Core/Licensing/*`, `src/BiUM.Core/MessageBroker/Events/{License*,UserSessionStarted,ResourceServiceMapChanged,AuthorizationCacheChanged,InvoiceRequested*}Event.cs`, `EventAttribute.Broadcast`, `IRedisClient.IncrementAsync(key, amount, …)`.
+- Infrastructure: `Common/Licensing/LicenseApiResponse.cs`, `Extensions/ExceptionExtensions.cs` (402), `ApplicationExtensions.App.cs` (handler branch), `RedisClient` / `RedisScripts.IncrementByWithExpiryScript`, `RabbitMQClient` (broadcast publish / consume, all-handler dispatch).
+- Specialized: `Services/Licensing/*`, `Common/API/License{Controller,QuotaActionFilter,ExceptionFilter,ApiResults}.cs`, `Interceptors/EntitySaveChangesInterceptor.cs` (capacity hook).
+- Tests: `tests/BiUM.Tests/Licensing/*`.

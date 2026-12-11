@@ -12,6 +12,10 @@ public class DynamicExporterOptions
 
     public int TotalJobTimeoutMinutes { get; set; } = 60;
 
+    public int StaleClaimMinutes { get; set; } = 15;
+
+    public int MaxAttempts { get; set; } = 3;
+
     public int TtlDays { get; set; } = 3;
 
     public int SmallExportRowThreshold { get; set; } = 50_000;

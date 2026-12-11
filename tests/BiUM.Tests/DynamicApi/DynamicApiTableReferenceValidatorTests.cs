@@ -112,6 +112,7 @@ public class DynamicApiTableReferenceValidatorTests
     private static ServiceProvider BuildProvider(string dbName)
     {
         var correlation = new TestCorrelationContextProvider();
+
         return BiUMServiceFactory.BuildInMemory(correlation, dbName);
     }
 }

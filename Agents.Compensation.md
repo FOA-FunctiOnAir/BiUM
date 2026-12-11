@@ -39,7 +39,7 @@ Yerel commit/rollback yalnızca **Pending** anlık görüntü satırlarında iş
 
 ## 4. Ana orkestrasyon API (`CompensatableApi`)
 
-**`CompensatableApiActionFilter`** (`BiUM.Specialized/Common/API/CompensatableApiActionFilter.cs`) `AddSpecializedServices` içinde MVC filtreleri olarak **global** eklenir (`ApplicationExtensions.Services.cs`).
+**`CompensatableApiActionFilter`** (`BiUM.Specialized/Common/API/CompensatableApiActionFilter.cs`) `ConfigureSpecializedServices` içinde MVC filtreleri olarak **global** eklenir (`ApplicationExtensions.Services.cs`).
 
 - **`[CompensatableApi]`** (`CompensatableApiAttribute`): Controller veya action üzerinde olmalıdır; **yalnızca** bu işaretli uçlar ana telafi API’si olarak oturum açıp sonlandırıp olayı yayınlar. İşaretsiz uçlar filtreden erken çıkar (downstream çağrılar gelen `CompensationSessionId` ile normal işler).
 - İşaretli uçta, **`CrudController`** üzerinde `SaveAsync`, `SavePartialAsync`, `DeleteAsync` ve rota `code` için `ICrudService.IsCrudMutationCompensatibleByCodeAsync` true ise ve gelen istekte **`CompensationSessionId` yoksa**, yeni oturum: `CorrelationContext.WithCompensationSessionId` ve aksiyon sonunda yerel commit/rollback + olay (**`localOrchestration`**).

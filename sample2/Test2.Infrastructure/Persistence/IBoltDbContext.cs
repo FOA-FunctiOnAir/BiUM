@@ -1,4 +1,4 @@
-using BiUM.Specialized.Database;
+using BiUM.Bolt.Database;
 
 namespace BiApp.Test2.Infrastructure.Persistence;
 

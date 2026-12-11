@@ -58,7 +58,7 @@ All of the following are **`AddScoped`** (they consume scoped `IHttpClientsServi
 - `IPlatformActionExecutor` → `PlatformActionExecutor`
 - `IDynamicApiEventPublisher` → `DynamicApiEventPublisher`
 
-Microservices that **own** event metadata (Configuration) or need local overrides replace `IEventDefinitionProvider` / recorder in their `ConfigureServices` after `AddSpecializedServices`, keeping the same **Scoped** lifetime.
+Microservices that **own** event metadata (Configuration) or need local overrides replace `IEventDefinitionProvider` / recorder in their `ConfigureServices` after `ConfigureSpecializedServices`, keeping the same **Scoped** lifetime.
 
 ## 4.1. Consuming platform events in a microservice (`IPlatformEventHandler`)
 

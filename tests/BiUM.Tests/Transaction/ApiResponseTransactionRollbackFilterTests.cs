@@ -28,6 +28,7 @@ public sealed class ApiResponseTransactionRollbackFilterTests
         await filter.OnResultExecutionAsync(executingContext, () =>
         {
             nextCalled = true;
+
             return Task.FromResult(new ResultExecutedContext(
                 executingContext,
                 executingContext.Filters,
@@ -52,6 +53,7 @@ public sealed class ApiResponseTransactionRollbackFilterTests
         await filter.OnResultExecutionAsync(executingContext, () =>
         {
             nextCalled = true;
+
             return Task.FromResult(new ResultExecutedContext(
                 executingContext,
                 executingContext.Filters,
@@ -87,6 +89,7 @@ public sealed class ApiResponseTransactionRollbackFilterTests
     {
         var httpContext = new DefaultHttpContext();
         var actionContext = new ActionContext(httpContext, new RouteData(), new ActionDescriptor());
+
         return new ResultExecutingContext(actionContext, [], result, controller: new object());
     }
 }

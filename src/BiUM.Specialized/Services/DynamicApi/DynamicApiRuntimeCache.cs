@@ -22,6 +22,7 @@ public sealed class DynamicApiRuntimeCache
             var loadContext = new DynamicApiAssemblyLoadContext();
             var assembly = loadContext.LoadFromStream(new MemoryStream(assemblyBytes));
             var type = assembly.GetType(entryPointTypeName, throwOnError: true)!;
+
             return (IDynamicApiHandler)Activator.CreateInstance(type)!;
         })!;
     }

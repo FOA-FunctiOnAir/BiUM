@@ -33,8 +33,8 @@ Tüm servisler tek formatı kullanır (eski kök `DatabaseType` ve `ConnectionSt
 | `Databases:Default:Type` | Davranış |
 |---------------------------|----------|
 | `InMemory` | `UseInMemoryDatabase("InMemoryDb")` — retry yok |
-| `MSSQL` | `UseSqlServer` + optional migrations assembly (when adopted) + **`EnableRetryOnFailure(5, 10s)`** + **`UseQuerySplittingBehavior(SplitQuery)`** |
-| `PostgreSQL` (veya diğer) | `NpgsqlConnectionStringBuilder` ile pooling (`MaxPoolSize` 100, `KeepAlive` 30) + optional migrations assembly (when adopted) + **`EnableRetryOnFailure(5, 10s)`** + **`UseQuerySplittingBehavior(SplitQuery)`** |
+| `MSSQL` | `UseSqlServer` (`DatabaseConnectionStrings.ForSqlServer`: `Application Name` yoksa `BiApp.<Domain>`) + optional migrations assembly (when adopted) + **`EnableRetryOnFailure(5, 10s)`** + **`UseQuerySplittingBehavior(SplitQuery)`** |
+| `PostgreSQL` (veya diğer) | `DatabaseConnectionStrings.ForNpgsql`: connection string'de verilen değerlere dokunulmaz; verilmemişse `Maximum Pool Size=30`, `Keepalive=30`, `Application Name=BiApp.<Domain>` + optional migrations assembly (when adopted) + **`EnableRetryOnFailure(5, 10s)`** + **`UseQuerySplittingBehavior(SplitQuery)`** |
 
 **Çoklu koleksiyon `Include`:** İlişkisel sağlayıcılarda varsayılan **bölünmüş sorgu** (`SplitQuery`), EF’nin “multiple collection include” uyarısını giderir ve tek sorguda kartesyen çoğalmayı azaltır; ek round-trip maliyeti vardır. Tek sorgu şart olan yerde `IQueryable` üzerinde **`.AsSingleQuery()`** ile geçersizlenebilir.
 
@@ -43,7 +43,8 @@ Tüm servisler tek formatı kullanır (eski kök `DatabaseType` ve `ConnectionSt
 - **`AddScoped<IDbContext>(sp => sp.GetRequiredService<TDbContext>())`**: Uygulama kodu hem somut context hem arayüz ile çalışabilir.
 - **`AddScoped<IDbContextInitialiser, TDbContextInitialiser>`**
 - **`AddDatabaseDeveloperPageExceptionFilter`**
-- **`AddHealthChecks().AddDbContextCheck<TDbContext>()`**
+- **`AddHealthChecks().AddDbContextCheck<TDbContext>(tags: ["ready"])`** — `/health/ready`'de yer alır, `/health/live`'da yoktur (DB kesintisi pod'u yeniden başlatmaz, yalnız trafikten çıkarır).
+- **Migration süresi**: `EfDatabaseInitialiser` `MigrateAsync`'i command timeout 0 (sınırsız) ile çalıştırır, sonra context'in timeout'unu geri koyar; büyük tablolarda veri güncelleyen migration'lar 30 sn'de kesilmez.
 
 ## 4. İstek transaction ile ilişki
 
@@ -61,7 +62,7 @@ Tüm servisler tek formatı kullanır (eski kök `DatabaseType` ve `ConnectionSt
 
 ## 6. EF Core migrations (BiApp microservices)
 
-Migration projeleri mikroservis repo kökündeki **`add-migration.ps1`** ile lazy oluşturulur (script sağlayıcıyı `Databases__Default__Type` ortam değişkeniyle değiştirir). Assembly adı `BiAppOptions:Domain` ve `Databases:Default:Type` (`PostgreSQL` / `MSSQL`) ile türetilir:
+Migration projeleri mikroservis repo kökündeki **`add-migration.ps1`** ile lazy oluşturulur (script sağlayıcıyı `Databases__Default__Type` ortam değişkeniyle değiştirir; MSSQL adımında `appsettings.json`'daki Postgres bağlantı dizesi EF tarafından okunamadığı için `Databases__Default__ConnectionString` ve `BoltOptions__ConnectionString` da geçici bir MSSQL dizesine çevrilir — veritabanına bağlanılmaz, yalnız tasarım zamanı için). Assembly adı `BiAppOptions:Domain` ve `Databases:Default:Type` (`PostgreSQL` / `MSSQL`) ile türetilir:
 
 | Context | PostgreSQL assembly | MSSQL assembly |
 |---------|---------------------|----------------|

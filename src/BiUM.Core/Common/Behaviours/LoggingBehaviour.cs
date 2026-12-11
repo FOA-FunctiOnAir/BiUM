@@ -18,6 +18,7 @@ public class LoggingBehaviour<TRequest> : IRequestPreProcessor<TRequest> where T
     {
         var requestName = typeof(TRequest).Name;
         _logger.LogInformation($"EA Request: {requestName} {request}");
+
         return Task.CompletedTask;
     }
 }

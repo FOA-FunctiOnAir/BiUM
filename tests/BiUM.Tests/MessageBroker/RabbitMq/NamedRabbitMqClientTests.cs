@@ -44,6 +44,7 @@ public sealed class NamedRabbitMqClientTests
         var services = new ServiceCollection();
         services.AddOptions();
         services.AddSingleton(configuration);
+
         return services;
     }
 

@@ -51,6 +51,8 @@ public static partial class ApplicationExtensions
                 options.Filters.Add<ApiResponseTransactionRollbackFilter>();
                 options.Filters.Add<ApiResponseLoggingFilter>();
                 options.Filters.Add<CompensatableApiActionFilter>();
+                options.Filters.Add<LicenseQuotaActionFilter>();
+                options.Filters.Add<LicenseExceptionFilter>();
             })
             .AddJsonOptions(options =>
             {
@@ -99,6 +101,7 @@ public static partial class ApplicationExtensions
         builder.Services.AddOptions<RedisAdminOptions>();
         builder.Services.AddScoped<IRedisAdminService, RedisAdminService>();
         builder.Services.TryAddSingleton<IDistributedLock>(DistributedLockFactory.Create);
+        builder.Services.AddBiUMLicensing();
 
         return builder;
     }

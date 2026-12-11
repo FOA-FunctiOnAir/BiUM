@@ -1,6 +1,6 @@
 using BiUM.Contract.Models;
 using BiUM.Infrastructure.Persistence.ValueConverters;
-using BiUM.Specialized.Services.Serialization;
+using BiUM.Infrastructure.Services.Serialization;
 using FluentAssertions;
 using MemoryPack;
 using Xunit;

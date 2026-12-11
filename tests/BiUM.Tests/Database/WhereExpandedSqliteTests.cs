@@ -62,6 +62,7 @@ public sealed class WhereExpandedSqliteTests : IDisposable
             var opts = new DbContextOptionsBuilder<TestDbContext>()
                 .UseSqlite(_connection)
                 .Options;
+
             return new TestDbContext(sp, opts, sp.GetRequiredService<EntitySaveChangesInterceptor>());
         });
 
@@ -74,6 +75,7 @@ public sealed class WhereExpandedSqliteTests : IDisposable
         ctx.Database.CurrentTransaction?.Commit();
 
         var count = ctx.Currencies.Count();
+
         if (count == 0) throw new InvalidOperationException("Seed failed: no currencies found after SaveChanges.");
     }
 

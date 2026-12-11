@@ -1,4 +1,5 @@
 using BiUM.Core.Common.Exceptions;
+using BiUM.Core.Licensing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Generic;
@@ -44,6 +45,8 @@ public static class Extensions
             IndexOutOfRangeException => StatusCodes.Status400BadRequest,
 
             ApplicationStartupException => StatusCodes.Status500InternalServerError,
+
+            LicenseException => StatusCodes.Status402PaymentRequired,
 
             _ => StatusCodes.Status500InternalServerError
         };

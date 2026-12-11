@@ -121,6 +121,7 @@ public sealed class TransactionalUnitOfWorkRunnerTests
         await runner.RunAsync(() =>
         {
             invoked = true;
+
             return Task.CompletedTask;
         });
 
@@ -142,6 +143,7 @@ public sealed class TransactionalUnitOfWorkRunnerTests
         await runner.RunAsync(() =>
         {
             invoked = true;
+
             return Task.CompletedTask;
         });
 

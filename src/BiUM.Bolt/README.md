@@ -1,11 +1,11 @@
 # BiUM.Bolt
 
 ## 📖 Overview
-**BiUM.Bolt** is a specialized module for configuring **PostgreSQL** data access. It simplifies `DbContext` registration and initialization, building upon `BiUM.Specialized`.
+**BiUM.Bolt** moves System definitions between environments through a shared Bolt database (dev writes, other environments read and equalize). It builds upon `BiUM.Specialized` and supports PostgreSQL and MSSQL. Details: `Agents.Bolt.md`.
 
 ## 🔑 Key Features
-- **PostgreSQL Focus**: Pre-configured connection pooling and retry policies for Npgsql.
-- **Dynamic Configuration**: `BoltOptions` allows connection strings to be resolved dynamically (e.g., via config or secrets).
+- **Bolt context**: separate `DbContext` with its own migrations (`.Bolt` suffix), retry policy and connection settings (`DatabaseConnectionStrings`).
+- **Configuration**: `BoltOptions` section (`Enable`, `Branch`, `Server`, `ConnectionString`, `DatabaseName`, `ForceRead`).
 - **Initialization**: Provides `BoltDbContextInitialiser` for automated migrations and seeding.
 - **Interceptors**: Automatically registers auditing interceptors.
 
@@ -21,8 +21,11 @@ services.AddBolt<MyDbContext, MyDbContextInitialiser>(configuration);
 ### Configuration (`appsettings.json`)
 
 ```json
-"Bolt": {
+"BoltOptions": {
   "Enable": true,
-  "ConnectionString": "Host=localhost;Database=mydb;Username=postgres;Password=password"
+  "Branch": "Development",
+  "Server": "localhost",
+  "ConnectionString": "Host=localhost;Username=postgres;Password=<password>",
+  "DatabaseName": "bolt"
 }
 ```

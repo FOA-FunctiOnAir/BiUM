@@ -5,10 +5,8 @@
 
 ## 🔑 Key Components
 
-- **common.proto**: Standard gRPC message definitions used across the ecosystem.
-  - `GrpcRequestMeta`: Standard request metadata (trace IDs, user context).
-  - `GrpcResponseMeta`: Standard response metadata (success status, error codes).
-  - `GrpcIdNameMessage`: Reusable ID/Name pair message.
+- **Models/Api**: `ApiResponse`, `ApiResponse<T>`, `PaginatedApiResponse<T>`, `ResponseMessage`, `ApiResponseLogSummary`.
+- **gRPC (MagicOnion)**: service contracts are C# interfaces serialized with MemoryPack; there are no `.proto` files.
 
 ## 📦 Usage
 
@@ -18,4 +16,3 @@ Add this package to any service needing to consume or implement shared contracts
 dotnet add package BiUM.Contract
 ```
 
-The `.proto` files are packed into the NuGet package and can be imported into other proto files.

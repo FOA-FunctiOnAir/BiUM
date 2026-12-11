@@ -4,6 +4,8 @@ using StackExchange.Redis;
 using System;
 using System.Text.Json;
 
+namespace BiUM.Infrastructure.Services.Caching.Redis;
+
 internal static class RedisValueExtensions
 {
     private static readonly RedisValue NullValue = "@@NULL";

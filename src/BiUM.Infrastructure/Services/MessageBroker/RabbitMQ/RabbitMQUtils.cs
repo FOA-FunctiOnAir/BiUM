@@ -10,6 +10,7 @@ namespace BiUM.Infrastructure.Services.MessageBroker.RabbitMQ;
 public static class RabbitMQUtils
 {
     private static readonly Type EventHandlerType = typeof(IEventHandler<>);
+    private static readonly Type BatchEventHandlerType = typeof(IBatchEventHandler<>);
 
     private static readonly (Type HandlerInterface, EntityEventKinds Kind)[] EntityHandlerInterfaces =
     [
@@ -33,18 +34,34 @@ public static class RabbitMQUtils
     public static IEnumerable<EntityEventSubscription> GetAllEntityEventSubscriptions()
         => _allEntityEventSubscriptions.Value;
 
+    public static bool IsBatchHandlerInterface(Type handlerType)
+    {
+        return handlerType.IsGenericType && handlerType.GetGenericTypeDefinition() == BatchEventHandlerType;
+    }
+
+    public static IReadOnlyList<(Type Implementation, Type Interface, Type Event)> GetConsumableHandlers(
+        IEnumerable<(Type Implementation, Type Interface, Type Event)> handlers)
+    {
+        var list = handlers.ToList();
+
+        var batchEvents = list
+            .Where(x => IsBatchHandlerInterface(x.Interface))
+            .Select(x => x.Event)
+            .ToHashSet();
+
+        return list
+            .Where(x => IsBatchHandlerInterface(x.Interface) || !batchEvents.Contains(x.Event))
+            .ToList();
+    }
+
     private static IReadOnlyList<(Type Implementation, Type Interface, Type Event)> BuildHandlerList()
     {
         return _allTypes.Value
-            .Select(t =>
-            (
-                t,
-                t.GetInterfaces()
-                    .FirstOrDefault(i =>
-                        i.IsGenericType && i.GetGenericTypeDefinition() == EventHandlerType)
-            ))
-            .Where(x => x.Item2 is not null)
-            .Select(x => (x.Item1, x.Item2!, x.Item2!.GenericTypeArguments[0]))
+            .SelectMany(t => t.GetInterfaces()
+                .Where(i =>
+                    i.IsGenericType &&
+                    (i.GetGenericTypeDefinition() == EventHandlerType || i.GetGenericTypeDefinition() == BatchEventHandlerType))
+                .Select(i => (t, i, i.GenericTypeArguments[0])))
             .ToList();
     }
 

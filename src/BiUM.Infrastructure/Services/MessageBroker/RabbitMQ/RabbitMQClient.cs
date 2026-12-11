@@ -21,6 +21,7 @@ using RabbitMQ.Client.Events;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
 using System.Text;
@@ -29,7 +30,7 @@ using System.Threading.Tasks;
 
 namespace BiUM.Infrastructure.Services.MessageBroker.RabbitMQ;
 
-internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
+internal sealed class RabbitMQClient : IRabbitMQClient, IRabbitMQConsumerSupervisor, IAsyncDisposable
 {
     private static readonly ConcurrentDictionary<Type, EventAttribute?> _eventAttrCache = new();
 
@@ -45,6 +46,11 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
 
     private const string DefaultContentType = "application/x-memorypack";
     private const string DefaultContentEncoding = "brotli";
+
+    private const ushort DefaultPrefetchCount = 100;
+    private const int DefaultBatchSize = 500;
+    private const int MaxBatchSize = 5000;
+    private const int DefaultBatchWindowMs = 1000;
 
     private static readonly HashSet<string> EventsExcludedFromPublishLog =
     [
@@ -64,8 +70,9 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
     private readonly RabbitMqOptions _rabbitMqOptions;
     private readonly ILogger<RabbitMQClient> _logger;
 
-    private readonly ConcurrentBag<IChannel> _consumerChannels = [];
+    private readonly ConcurrentDictionary<string, RabbitMQConsumerRegistration> _consumers = new(StringComparer.Ordinal);
 
+    private volatile bool _disposed;
 
     public RabbitMQClient(
         RabbitMQConnectionProvider connectionProvider,
@@ -92,6 +99,15 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
         _appOptions = appOptionsAccessor.Value;
         _rabbitMqOptions = rabbitMqClientOptionsMonitor.Get(rabbitMqClientKey);
         _logger = logger;
+    }
+
+    private CancellationTokenSource CreatePublishTimeout(CancellationToken cancellationToken)
+    {
+        var source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        source.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _rabbitMqOptions.PublishTimeoutSeconds)));
+
+        return source;
     }
 
     private CorrelationContext? GetAmbientCorrelationContext()
@@ -233,6 +249,18 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
             return;
         }
 
+        if (eventAttribute is { Broadcast: true } && !string.IsNullOrWhiteSpace(eventAttribute.Exchange))
+        {
+            await PublishBroadcastFanoutAsync(
+                message,
+                type,
+                eventAttribute.Exchange.Trim().ToLowerInvariant(),
+                correlationContext,
+                cancellationToken);
+
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(eventAttribute?.Exchange)) // Commands: Multiple publishers to single consumer
         {
             var body = await _serializer.SerializeAsync(message, type, cancellationToken);
@@ -260,14 +288,10 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
             var messageKey = type.Name.ToSnakeCase();
             var routingKey = $"{eventAttribute.Exchange}.{messageKey}";
 
+            using var publishTimeout = CreatePublishTimeout(cancellationToken);
             using var channel = await _publisherChannelPool.GetChannelAsync();
 
-            await channel.Channel.ExchangeDeclareAsync(
-                exchange: exchange,
-                type: ExchangeType.Direct,
-                durable: true,
-                autoDelete: false,
-                cancellationToken: cancellationToken);
+            await EnsurePublisherExchangeAsync(channel.Channel, exchange, ExchangeType.Direct, publishTimeout.Token);
 
             await channel.Channel.BasicPublishAsync(
                 exchange: exchange,
@@ -275,7 +299,7 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
                 mandatory: false,
                 basicProperties: properties,
                 body: body,
-                cancellationToken: cancellationToken);
+                cancellationToken: publishTimeout.Token);
 
             if (!EventsExcludedFromPublishLog.Contains(type.Name))
             {
@@ -339,12 +363,219 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
             return;
         }
 
-        var eventAttribute = eventType.GetCustomAttribute<EventAttribute>();
+        var key = $"event:{eventType.FullName}:{handlerType.FullName}";
 
-        var consumerConcurrency = Math.Max((ushort)1, eventAttribute?.ConsumerConcurrency ?? 1);
+        var registration = _consumers.GetOrAdd(
+            key,
+            static (k, state) => new RabbitMQConsumerRegistration(k, ct => state.Client.StartEventConsumerAsync(state.EventType, state.HandlerType, ct)),
+            (Client: this, EventType: eventType, HandlerType: handlerType));
 
-        var channel = await CreateConsumerChannelAsync(consumerConcurrency, cancellationToken);
+        await StartRegistrationAsync(registration, throwOnFailure: true, cancellationToken);
+    }
 
+    public async Task StartConsumingEntityEventsAsync(EntityEventSubscription subscription, CancellationToken cancellationToken)
+    {
+        if (!_rabbitMqOptions.Enable)
+        {
+            return;
+        }
+
+        var key = $"entity:{subscription.SourceDomain}.{subscription.Entity}.{subscription.Kind}:{subscription.HandlerImplementationType.FullName}";
+
+        var registration = _consumers.GetOrAdd(
+            key,
+            static (k, state) => new RabbitMQConsumerRegistration(k, ct => state.Client.StartEntityEventConsumerAsync(state.Subscription, ct)),
+            (Client: this, Subscription: subscription));
+
+        await StartRegistrationAsync(registration, throwOnFailure: true, cancellationToken);
+    }
+
+    public async Task EnsureConsumersAsync(CancellationToken cancellationToken)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        foreach (var registration in _consumers.Values)
+        {
+            if (cancellationToken.IsCancellationRequested || _disposed)
+            {
+                return;
+            }
+
+            if (registration.IsActive)
+            {
+                continue;
+            }
+
+            var now = _dateTimeService.OffsetNow;
+
+            if (registration.InactiveSince is null)
+            {
+                registration.InactiveSince = now;
+
+                _logger.LogWarning("RabbitMQ consumer {ConsumerKey} is not active; restarting it", registration.Key);
+            }
+
+            if (now < registration.NextAttemptAt)
+            {
+                continue;
+            }
+
+            await StartRegistrationAsync(registration, throwOnFailure: false, cancellationToken);
+        }
+    }
+
+    public RabbitMQConsumerHealth GetConsumerHealth()
+    {
+        var total = 0;
+        var inactive = 0;
+        DateTimeOffset? oldestInactiveSince = null;
+
+        foreach (var registration in _consumers.Values)
+        {
+            total++;
+
+            if (registration.IsActive)
+            {
+                continue;
+            }
+
+            inactive++;
+
+            var since = registration.InactiveSince ?? _dateTimeService.OffsetNow;
+
+            if (oldestInactiveSince is null || since < oldestInactiveSince)
+            {
+                oldestInactiveSince = since;
+            }
+        }
+
+        return new RabbitMQConsumerHealth(total, inactive, oldestInactiveSince);
+    }
+
+    private async Task StartRegistrationAsync(RabbitMQConsumerRegistration registration, bool throwOnFailure, CancellationToken cancellationToken)
+    {
+        await registration.Gate.WaitAsync(cancellationToken);
+
+        try
+        {
+            if (registration.IsActive || _disposed)
+            {
+                return;
+            }
+
+            if (registration.Session is not null)
+            {
+                await registration.Session.DisposeAsync();
+
+                registration.Session = null;
+            }
+
+            try
+            {
+                registration.Session = await registration.StartAsync(cancellationToken);
+
+                if (registration.FailureCount > 0 || registration.InactiveSince is not null)
+                {
+                    _logger.LogInformation("RabbitMQ consumer {ConsumerKey} restarted", registration.Key);
+                }
+
+                registration.FailureCount = 0;
+                registration.InactiveSince = null;
+                registration.NextAttemptAt = DateTimeOffset.MinValue;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                registration.FailureCount++;
+                registration.InactiveSince ??= _dateTimeService.OffsetNow;
+                registration.NextAttemptAt = _dateTimeService.OffsetNow + GetRetryDelay(registration.FailureCount);
+
+                _logger.LogError(
+                    ex,
+                    "RabbitMQ consumer {ConsumerKey} could not be started (attempt {Attempt}); next attempt at {NextAttemptAt:O}",
+                    registration.Key,
+                    registration.FailureCount,
+                    registration.NextAttemptAt);
+
+                if (throwOnFailure)
+                {
+                    throw;
+                }
+            }
+        }
+        finally
+        {
+            registration.Gate.Release();
+        }
+    }
+
+    private TimeSpan GetRetryDelay(int failureCount)
+    {
+        var maxDelaySeconds = Math.Max(1, _rabbitMqOptions.ConsumerRecoveryMaxDelaySeconds);
+        var exponent = Math.Min(Math.Max(failureCount - 1, 0), 10);
+        var delaySeconds = Math.Min(Math.Pow(2, exponent), maxDelaySeconds);
+
+        return TimeSpan.FromSeconds(delaySeconds);
+    }
+
+    private async Task<RabbitMQConsumerSession> StartEventConsumerAsync(Type eventType, Type handlerType, CancellationToken cancellationToken)
+    {
+        var eventAttribute = GetEventAttribute(eventType);
+
+        var isBatchHandler = RabbitMQUtils.IsBatchHandlerInterface(handlerType);
+
+        var consumerConcurrency = isBatchHandler
+            ? (ushort)1
+            : Math.Max((ushort)1, eventAttribute?.ConsumerConcurrency ?? 1);
+
+        var batchSize = isBatchHandler ? ResolveBatchSize(eventAttribute) : 0;
+
+        var prefetchCount = ResolvePrefetchCount(eventAttribute?.PrefetchCount ?? 0, consumerConcurrency, batchSize);
+
+        var channel = await CreateConsumerChannelAsync(consumerConcurrency, prefetchCount, cancellationToken);
+
+        try
+        {
+            var (queueName, queueArguments) = await DeclareEventQueueAsync(channel, eventType, eventAttribute, cancellationToken);
+
+            if (isBatchHandler)
+            {
+                return await StartBatchQueueConsumerAsync(
+                    channel,
+                    queueName,
+                    queueArguments,
+                    eventType,
+                    handlerType,
+                    batchSize,
+                    ResolveBatchWindow(eventAttribute),
+                    cancellationToken);
+            }
+
+            return await StartQueueConsumerAsync(
+                channel,
+                queueName,
+                queueArguments,
+                eventType,
+                eventType.Name,
+                (serviceProvider, message, ct) => DispatchToHandlersAsync(serviceProvider, handlerType, message, ct),
+                cancellationToken);
+        }
+        catch
+        {
+            await CloseChannelQuietlyAsync(channel);
+
+            throw;
+        }
+    }
+
+    private async Task<(string QueueName, Dictionary<string, object?>? QueueArguments)> DeclareEventQueueAsync(
+        IChannel channel,
+        Type eventType,
+        EventAttribute? eventAttribute,
+        CancellationToken cancellationToken)
+    {
         Dictionary<string, object?>? queueArguments = null;
 
         string queueName;
@@ -392,10 +623,10 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
                 queueName,
                 broadcastExchange);
         }
-        else if (!string.Equals(eventAttribute.Exchange, localDomain, StringComparison.OrdinalIgnoreCase)) // Subscribe to another domain's broadcast (fanout publisherDomain.{event})
+        else if (eventAttribute.Broadcast || !string.Equals(eventAttribute.Exchange, localDomain, StringComparison.OrdinalIgnoreCase)) // Subscribe to another domain's broadcast (fanout publisherDomain.{event})
         {
             var messageKey = eventType.Name.ToSnakeCase();
-            var publisherDomainSegment = eventAttribute.Exchange.ToLowerInvariant();
+            var publisherDomainSegment = eventAttribute.Exchange.Trim().ToLowerInvariant();
 
             var exchange = PrefixIfNecessary($"{publisherDomainSegment}.{messageKey}");
 
@@ -479,87 +710,180 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
                 routingKey);
         }
 
-        await StartQueueConsumerAsync(
-            channel,
-            queueName,
-            queueArguments,
-            eventType,
-            eventType.Name,
-            (serviceProvider, message, ct) =>
-            {
-                dynamic handler = serviceProvider.GetRequiredService(handlerType);
-                dynamic typedMessage = message;
-
-                return (Task)handler.HandleAsync(typedMessage, ct);
-            },
-            cancellationToken);
+        return (queueName, queueArguments);
     }
 
-    public async Task StartConsumingEntityEventsAsync(EntityEventSubscription subscription, CancellationToken cancellationToken)
+    private async Task<RabbitMQConsumerSession> StartEntityEventConsumerAsync(EntityEventSubscription subscription, CancellationToken cancellationToken)
     {
-        if (!_rabbitMqOptions.Enable)
-        {
-            return;
-        }
-
         var consumerConcurrency = Math.Max((ushort)1, subscription.ConsumerConcurrency);
 
-        var channel = await CreateConsumerChannelAsync(consumerConcurrency, cancellationToken);
+        var prefetchCount = ResolvePrefetchCount(0, consumerConcurrency, 0);
 
-        var localDomain = _appOptions.Domain.ToLowerInvariant();
-        var sourceDomain = subscription.SourceDomain.ToLowerInvariant();
-        var messageKey = EntityEventNames.GetMessageKey(subscription.Entity, subscription.Kind);
+        var channel = await CreateConsumerChannelAsync(consumerConcurrency, prefetchCount, cancellationToken);
 
-        var exchange = PrefixIfNecessary($"{sourceDomain}.{messageKey}");
-        var queueName = PrefixIfNecessary($"{localDomain}.{sourceDomain}.{messageKey}");
-
-        Dictionary<string, object?>? queueArguments = null;
-
-        await channel.ExchangeDeclareAsync(
-            exchange: exchange,
-            type: ExchangeType.Fanout,
-            durable: true,
-            autoDelete: false,
-            cancellationToken: cancellationToken);
-
-        if (_rabbitMqOptions.DeadLetterQueueEnabled)
+        try
         {
-            queueArguments = new()
+            var localDomain = _appOptions.Domain.ToLowerInvariant();
+            var sourceDomain = subscription.SourceDomain.ToLowerInvariant();
+            var messageKey = EntityEventNames.GetMessageKey(subscription.Entity, subscription.Kind);
+
+            var exchange = PrefixIfNecessary($"{sourceDomain}.{messageKey}");
+            var queueName = PrefixIfNecessary($"{localDomain}.{sourceDomain}.{messageKey}");
+
+            Dictionary<string, object?>? queueArguments = null;
+
+            await channel.ExchangeDeclareAsync(
+                exchange: exchange,
+                type: ExchangeType.Fanout,
+                durable: true,
+                autoDelete: false,
+                cancellationToken: cancellationToken);
+
+            if (_rabbitMqOptions.DeadLetterQueueEnabled)
             {
-                ["x-dead-letter-exchange"] = DeadLetterExchange,
-                ["x-dead-letter-routing-key"] = queueName
-            };
+                queueArguments = new()
+                {
+                    ["x-dead-letter-exchange"] = DeadLetterExchange,
+                    ["x-dead-letter-routing-key"] = queueName
+                };
+            }
+
+            await channel.QueueDeclareAsync(
+                queue: queueName,
+                durable: true,
+                exclusive: false,
+                autoDelete: false,
+                arguments: queueArguments,
+                cancellationToken: cancellationToken);
+
+            await channel.QueueBindAsync(
+                queue: queueName,
+                exchange: exchange,
+                routingKey: string.Empty,
+                cancellationToken: cancellationToken);
+
+            _logger.LogInformation("Entity event queue {Queue} created and bound to fanout exchange {Exchange}",
+                queueName,
+                exchange);
+
+            return await StartQueueConsumerAsync(
+                channel,
+                queueName,
+                queueArguments,
+                typeof(EntityEvent),
+                $"{subscription.SourceDomain}.{subscription.Entity}.{subscription.Kind}",
+                (serviceProvider, message, ct) => EntityEventDispatcher.DispatchAsync(serviceProvider, subscription, (EntityEvent)message, _logger, ct),
+                cancellationToken);
         }
+        catch
+        {
+            await CloseChannelQuietlyAsync(channel);
 
-        await channel.QueueDeclareAsync(
-            queue: queueName,
-            durable: true,
-            exclusive: false,
-            autoDelete: false,
-            arguments: queueArguments,
-            cancellationToken: cancellationToken);
-
-        await channel.QueueBindAsync(
-            queue: queueName,
-            exchange: exchange,
-            routingKey: string.Empty,
-            cancellationToken: cancellationToken);
-
-        _logger.LogInformation("Entity event queue {Queue} created and bound to fanout exchange {Exchange}",
-            queueName,
-            exchange);
-
-        await StartQueueConsumerAsync(
-            channel,
-            queueName,
-            queueArguments,
-            typeof(EntityEvent),
-            $"{subscription.SourceDomain}.{subscription.Entity}.{subscription.Kind}",
-            (serviceProvider, message, ct) => EntityEventDispatcher.DispatchAsync(serviceProvider, subscription, (EntityEvent)message, _logger, ct),
-            cancellationToken);
+            throw;
+        }
     }
 
-    private async Task StartQueueConsumerAsync(
+    private ushort ResolvePrefetchCount(ushort eventPrefetchCount, ushort consumerConcurrency, int batchSize)
+    {
+        var prefetchCount = eventPrefetchCount > 0
+            ? eventPrefetchCount
+            : _rabbitMqOptions.PrefetchCount > 0
+                ? _rabbitMqOptions.PrefetchCount
+                : DefaultPrefetchCount;
+
+        var minimum = Math.Max(consumerConcurrency, batchSize > 0 ? batchSize * 2 : 0);
+
+        return (ushort)Math.Min(ushort.MaxValue, Math.Max(prefetchCount, minimum));
+    }
+
+    private static int ResolveBatchSize(EventAttribute? eventAttribute)
+    {
+        var batchSize = eventAttribute?.BatchSize ?? DefaultBatchSize;
+
+        return batchSize > 0 ? Math.Min(batchSize, MaxBatchSize) : DefaultBatchSize;
+    }
+
+    private static TimeSpan ResolveBatchWindow(EventAttribute? eventAttribute)
+    {
+        var windowMs = eventAttribute?.BatchWindowMs ?? DefaultBatchWindowMs;
+
+        return TimeSpan.FromMilliseconds(windowMs > 0 ? windowMs : DefaultBatchWindowMs);
+    }
+
+    private async Task<(object Message, CorrelationContext? CorrelationContext)> ReadMessageAsync(
+        BasicDeliverEventArgs args,
+        Type messageType,
+        CancellationToken cancellationToken)
+    {
+        var message =
+            await _serializer.DeserializeAsync(args.Body.ToArray(), messageType, cancellationToken) ??
+            throw new SerializationException("Deserialized message is null");
+
+        var rawCorrelationContext = GetHeaderValue(args.BasicProperties.Headers, HeaderKeys.CorrelationContext);
+
+        var correlationContext =
+            rawCorrelationContext is not null
+                ? await _serializer.DeserializeAsync<CorrelationContext>(rawCorrelationContext, cancellationToken)
+                : (message is IBaseEvent baseEvent && baseEvent.CorrelationId != Guid.Empty
+                    ? new CorrelationContext
+                    {
+                        CorrelationId = baseEvent.CorrelationId,
+                        ApplicationId = Guid.Empty,
+                        LanguageId = CorrelationContext.DefaultLanguageId,
+                    }
+                    : CorrelationContext.Empty);
+
+        if (message is not CompensationSessionFinalizedEvent)
+        {
+            correlationContext = correlationContext?.WithoutCompensationSessionId();
+        }
+
+        return (message, correlationContext);
+    }
+
+    private static string GetBiUMVersion(BasicDeliverEventArgs args)
+    {
+        var rawBiUMVersion = GetHeaderValue(args.BasicProperties.Headers, HeaderKeys.BiUMVersion);
+
+        return rawBiUMVersion is not null ? Encoding.UTF8.GetString(rawBiUMVersion) : string.Empty;
+    }
+
+    private void LogHandlingError(Exception exception, string messageName, string biUMVersion)
+    {
+        if (biUMVersion != VersionHelper.Version)
+        {
+            _logger.LogError(
+                exception,
+                "Error handling {EventType}. Message received from another version of BiUM ({BiUMVersion}), current version is {CurrentBiUMVersion}",
+                messageName,
+                biUMVersion,
+                VersionHelper.Version);
+        }
+        else
+        {
+            _logger.LogError(exception, "Error handling {EventType}", messageName);
+        }
+    }
+
+    internal static async Task DispatchToHandlersAsync(IServiceProvider serviceProvider, Type handlerType, object message, CancellationToken cancellationToken)
+    {
+        var handlers = serviceProvider.GetServices(handlerType).Where(h => h is not null).ToList();
+
+        if (handlers.Count == 0)
+        {
+            throw new InvalidOperationException($"No handler is registered for {handlerType.FullName}.");
+        }
+
+        foreach (var handler in handlers)
+        {
+            dynamic typedHandler = handler!;
+            dynamic typedMessage = message;
+
+            await (Task)typedHandler.HandleAsync(typedMessage, cancellationToken);
+        }
+    }
+
+    private async Task<RabbitMQConsumerSession> StartQueueConsumerAsync(
         IChannel channel,
         string queueName,
         Dictionary<string, object?>? queueArguments,
@@ -582,8 +906,7 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
 
             var correlationContextAccessor = scopedServiceProvider.GetService<ICorrelationContextAccessor>();
 
-            var rawBiUMVersion = GetHeaderValue(args.BasicProperties.Headers, HeaderKeys.BiUMVersion);
-            var biUMVersion = rawBiUMVersion is not null ? Encoding.UTF8.GetString(rawBiUMVersion) : string.Empty;
+            var biUMVersion = GetBiUMVersion(args);
 
             try
             {
@@ -595,28 +918,7 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
                     _logger.LogInformation("Event {EventType} received from {AppDomain}", messageName, appDomain);
                 }
 
-                var message =
-                    await _serializer.DeserializeAsync(args.Body.ToArray(), messageType, scopeCancellationToken) ??
-                    throw new SerializationException("Deserialized message is null");
-
-                var rawCorrelationContext = GetHeaderValue(args.BasicProperties.Headers, HeaderKeys.CorrelationContext);
-
-                var correlationContext =
-                    rawCorrelationContext is not null
-                        ? await _serializer.DeserializeAsync<CorrelationContext>(rawCorrelationContext, scopeCancellationToken)
-                        : (message is IBaseEvent baseEvent && baseEvent.CorrelationId != Guid.Empty
-                            ? new CorrelationContext
-                            {
-                                CorrelationId = baseEvent.CorrelationId,
-                                ApplicationId = Guid.Empty,
-                                LanguageId = CorrelationContext.DefaultLanguageId,
-                            }
-                            : CorrelationContext.Empty);
-
-                if (message is not CompensationSessionFinalizedEvent)
-                {
-                    correlationContext = correlationContext?.WithoutCompensationSessionId();
-                }
+                var (message, correlationContext) = await ReadMessageAsync(args, messageType, scopeCancellationToken);
 
                 correlationContextAccessor?.CorrelationContext = correlationContext;
 
@@ -635,49 +937,15 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
             }
             catch (Exception ex)
             {
-                await HandleMessageErrorAsync(channel, args, queueName, ex, scopeCancellationToken);
+                await HandleMessageErrorAsync(channel, args.DeliveryTag, args.BasicProperties, args.Body, queueName, ex, scopeCancellationToken);
 
-                if (biUMVersion != VersionHelper.Version)
-                {
-                    _logger.LogError(
-                        ex,
-                        "Error handling {EventType}. Message received from another version of BiUM ({BiUMVersion}), current version is {CurrentBiUMVersion}",
-                        messageName,
-                        biUMVersion,
-                        VersionHelper.Version);
-                }
-                else
-                {
-                    _logger.LogError(ex, "Error handling {EventType}", messageName);
-                }
+                LogHandlingError(ex, messageName, biUMVersion);
             }
         };
 
-        if (_rabbitMqOptions.DeadLetterQueueEnabled)
-        {
-            var deadLetterQueueName = $"{queueName}.dlq";
+        var session = new RabbitMQConsumerSession(channel, consumer, null);
 
-            await channel.ExchangeDeclareAsync(
-                exchange: DeadLetterExchange,
-                type: ExchangeType.Direct,
-                durable: true,
-                autoDelete: false,
-                cancellationToken: cancellationToken);
-
-            await channel.QueueDeclareAsync(
-                queue: deadLetterQueueName,
-                durable: true,
-                exclusive: false,
-                autoDelete: false,
-                arguments: queueArguments,
-                cancellationToken: cancellationToken);
-
-            await channel.QueueBindAsync(
-                queue: deadLetterQueueName,
-                exchange: DeadLetterExchange,
-                routingKey: queueName,
-                cancellationToken: cancellationToken);
-        }
+        await DeclareDeadLetterQueueAsync(channel, queueName, queueArguments, cancellationToken);
 
         await channel.BasicConsumeAsync(
             queue: queueName,
@@ -686,16 +954,210 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
             cancellationToken: cancellationToken);
 
         _logger.LogInformation("Started listening to {Queue}", queueName);
+
+        return session;
+    }
+
+    private async Task<RabbitMQConsumerSession> StartBatchQueueConsumerAsync(
+        IChannel channel,
+        string queueName,
+        Dictionary<string, object?>? queueArguments,
+        Type eventType,
+        Type handlerType,
+        int batchSize,
+        TimeSpan batchWindow,
+        CancellationToken cancellationToken)
+    {
+        var consumer = new AsyncEventingBasicConsumer(channel);
+
+        var invoker = RabbitMQBatchInvoker.Get(eventType);
+
+        var batch = new RabbitMQBatchBuffer(
+            batchSize,
+            (items, ct) => FlushBatchAsync(channel, queueName, eventType.Name, handlerType, invoker, items, ct));
+
+        consumer.ReceivedAsync += async (_, args) =>
+        {
+            var biUMVersion = GetBiUMVersion(args);
+
+            try
+            {
+                var (message, correlationContext) = await ReadMessageAsync(args, eventType, CancellationToken.None);
+
+                await batch.AddAsync(
+                    new RabbitMQBatchItem(
+                        args.DeliveryTag,
+                        new BasicProperties(args.BasicProperties),
+                        args.Body.ToArray(),
+                        message,
+                        correlationContext ?? CorrelationContext.Empty),
+                    CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                await HandleMessageErrorAsync(channel, args.DeliveryTag, args.BasicProperties, args.Body, queueName, ex, CancellationToken.None);
+
+                LogHandlingError(ex, eventType.Name, biUMVersion);
+            }
+        };
+
+        var session = new RabbitMQConsumerSession(channel, consumer, batch);
+
+        batch.StartTimer(batchWindow, ex => _logger.LogError(ex, "Batch flush failed for {EventType}", eventType.Name));
+
+        await DeclareDeadLetterQueueAsync(channel, queueName, queueArguments, cancellationToken);
+
+        await channel.BasicConsumeAsync(
+            queue: queueName,
+            autoAck: false,
+            consumer: consumer,
+            cancellationToken: cancellationToken);
+
+        _logger.LogInformation(
+            "Started batch listening to {Queue} (batch size {BatchSize}, window {BatchWindowMs} ms)",
+            queueName,
+            batchSize,
+            batchWindow.TotalMilliseconds);
+
+        return session;
+    }
+
+    private async Task FlushBatchAsync(
+        IChannel channel,
+        string queueName,
+        string messageName,
+        Type handlerType,
+        RabbitMQBatchInvoker invoker,
+        IReadOnlyList<RabbitMQBatchItem> items,
+        CancellationToken cancellationToken)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await DispatchBatchAsync(handlerType, invoker, items, cancellationToken);
+
+            await channel.BasicAckAsync(items[^1].DeliveryTag, multiple: true, cancellationToken: cancellationToken);
+
+            return;
+        }
+        catch (Exception ex) when (items.Count > 1)
+        {
+            _logger.LogWarning(ex, "Batch of {Count} {EventType} messages failed; retrying them one by one", items.Count, messageName);
+        }
+        catch (Exception ex)
+        {
+            await HandleBatchItemErrorAsync(channel, queueName, messageName, items[0], ex, cancellationToken);
+
+            return;
+        }
+
+        foreach (var item in items)
+        {
+            try
+            {
+                await DispatchBatchAsync(handlerType, invoker, [item], cancellationToken);
+
+                await channel.BasicAckAsync(item.DeliveryTag, multiple: false, cancellationToken: cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                await HandleBatchItemErrorAsync(channel, queueName, messageName, item, ex, cancellationToken);
+            }
+        }
+    }
+
+    private async Task HandleBatchItemErrorAsync(
+        IChannel channel,
+        string queueName,
+        string messageName,
+        RabbitMQBatchItem item,
+        Exception exception,
+        CancellationToken cancellationToken)
+    {
+        await HandleMessageErrorAsync(channel, item.DeliveryTag, item.Properties, item.Body, queueName, exception, cancellationToken);
+
+        var rawBiUMVersion = GetHeaderValue(item.Properties.Headers, HeaderKeys.BiUMVersion);
+
+        LogHandlingError(exception, messageName, rawBiUMVersion is not null ? Encoding.UTF8.GetString(rawBiUMVersion) : string.Empty);
+    }
+
+    private async Task DispatchBatchAsync(
+        Type handlerType,
+        RabbitMQBatchInvoker invoker,
+        IReadOnlyList<RabbitMQBatchItem> items,
+        CancellationToken cancellationToken)
+    {
+        using var serviceScope = _serviceScopeFactory.CreateScope();
+
+        var scopedServiceProvider = serviceScope.ServiceProvider;
+
+        var correlationContextAccessor = scopedServiceProvider.GetService<ICorrelationContextAccessor>();
+
+        correlationContextAccessor?.CorrelationContext = CorrelationContext.Empty;
+
+        var handler = scopedServiceProvider.GetRequiredService(handlerType);
+
+        var unitOfWorkRunner = scopedServiceProvider.GetService<ITransactionalUnitOfWorkRunner>();
+
+        if (unitOfWorkRunner is not null)
+        {
+            await unitOfWorkRunner.RunAsync(() => invoker.InvokeAsync(handler, items, cancellationToken), cancellationToken);
+        }
+        else
+        {
+            await invoker.InvokeAsync(handler, items, cancellationToken);
+        }
+    }
+
+    private async Task DeclareDeadLetterQueueAsync(
+        IChannel channel,
+        string queueName,
+        Dictionary<string, object?>? queueArguments,
+        CancellationToken cancellationToken)
+    {
+        if (!_rabbitMqOptions.DeadLetterQueueEnabled)
+        {
+            return;
+        }
+
+        var deadLetterQueueName = $"{queueName}.dlq";
+
+        await channel.ExchangeDeclareAsync(
+            exchange: DeadLetterExchange,
+            type: ExchangeType.Direct,
+            durable: true,
+            autoDelete: false,
+            cancellationToken: cancellationToken);
+
+        await channel.QueueDeclareAsync(
+            queue: deadLetterQueueName,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            arguments: queueArguments,
+            cancellationToken: cancellationToken);
+
+        await channel.QueueBindAsync(
+            queue: deadLetterQueueName,
+            exchange: DeadLetterExchange,
+            routingKey: queueName,
+            cancellationToken: cancellationToken);
     }
 
     private async Task HandleMessageErrorAsync(
         IChannel channel,
-        BasicDeliverEventArgs args,
+        ulong deliveryTag,
+        IReadOnlyBasicProperties basicProperties,
+        ReadOnlyMemory<byte> body,
         string queueName,
         Exception exception,
         CancellationToken cancellationToken)
     {
-        var retryCount = GetRetryCount(args.BasicProperties);
+        var retryCount = GetRetryCount(basicProperties);
 
         if (retryCount >= _rabbitMqOptions.MaxRetryCount)
         {
@@ -703,7 +1165,7 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
             {
                 try
                 {
-                    var properties = new BasicProperties(args.BasicProperties)
+                    var properties = new BasicProperties(basicProperties)
                     {
                         Persistent = true
                     };
@@ -718,10 +1180,10 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
                         routingKey: queueName,
                         mandatory: false,
                         basicProperties: properties,
-                        body: args.Body,
+                        body: body,
                         cancellationToken: cancellationToken);
 
-                    await channel.BasicAckAsync(args.DeliveryTag, multiple: false, cancellationToken: cancellationToken);
+                    await channel.BasicAckAsync(deliveryTag, multiple: false, cancellationToken: cancellationToken);
 
                     _logger.LogWarning(
                         "Message sent to DLX after {RetryCount} retries. Queue: {Queue}, Error: {Error}",
@@ -734,7 +1196,7 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
                     _logger.LogError(ex, "Failed to send message to DLX. Requeuing message.");
 
                     await channel.BasicNackAsync(
-                        args.DeliveryTag,
+                        deliveryTag,
                         multiple: false,
                         requeue: true,
                         cancellationToken: cancellationToken);
@@ -742,9 +1204,8 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
             }
             else
             {
-                // No DLX configured, reject without requeue
                 await channel.BasicNackAsync(
-                    args.DeliveryTag,
+                    deliveryTag,
                     multiple: false,
                     requeue: false,
                     cancellationToken: cancellationToken);
@@ -756,7 +1217,7 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
         }
         else
         {
-            var properties = new BasicProperties(args.BasicProperties)
+            var properties = new BasicProperties(basicProperties)
             {
                 Persistent = true
             };
@@ -768,9 +1229,9 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
                 routingKey: queueName,
                 mandatory: false,
                 basicProperties: properties,
-                body: args.Body, cancellationToken: cancellationToken);
+                body: body, cancellationToken: cancellationToken);
 
-            await channel.BasicAckAsync(args.DeliveryTag, multiple: false, cancellationToken: cancellationToken);
+            await channel.BasicAckAsync(deliveryTag, multiple: false, cancellationToken: cancellationToken);
 
             _logger.LogInformation("Message requeued (retry {RetryCount}/{MaxRetryCount}). Queue: {Queue}",
                 retryCount + 1,
@@ -781,29 +1242,33 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
+
         _logger.LogInformation("RabbitMQClient disposed");
 
-        foreach (var channel in _consumerChannels)
+        foreach (var registration in _consumers.Values)
         {
+            if (registration.Session is null)
+            {
+                continue;
+            }
+
             try
             {
-                if (channel.IsOpen)
-                {
-                    await channel.CloseAsync();
-                }
-
-                await channel.DisposeAsync();
+                await registration.Session.DisposeAsync();
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Error closing consumer channel");
             }
+
+            registration.Session = null;
         }
 
-        _consumerChannels.Clear();
+        _consumers.Clear();
     }
 
-    private async Task<IChannel> CreateConsumerChannelAsync(ushort consumerConcurrency, CancellationToken cancellationToken)
+    private async Task<IChannel> CreateConsumerChannelAsync(ushort consumerConcurrency, ushort prefetchCount, CancellationToken cancellationToken)
     {
         var connection = await _connectionProvider.GetConsumerConnectionAsync();
 
@@ -814,21 +1279,44 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
 
         var channel = await connection.CreateChannelAsync(channelOptions, cancellationToken);
 
-        if (consumerConcurrency > 1)
+        try
         {
-            await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: consumerConcurrency, global: false, cancellationToken: cancellationToken);
+            await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: prefetchCount, global: false, cancellationToken: cancellationToken);
+        }
+        catch
+        {
+            await CloseChannelQuietlyAsync(channel);
+
+            throw;
         }
 
         channel.ChannelShutdownAsync += (_, args) =>
         {
-            _logger.LogWarning("RabbitMQ consumer channel shutdown: {Reason}", args.ReplyText);
+            if (!_disposed)
+            {
+                _logger.LogWarning("RabbitMQ consumer channel shutdown: {Reason}", args.ReplyText);
+            }
 
             return Task.CompletedTask;
         };
 
-        _consumerChannels.Add(channel);
-
         return channel;
+    }
+
+    private static async Task CloseChannelQuietlyAsync(IChannel channel)
+    {
+        try
+        {
+            if (channel.IsOpen)
+            {
+                await channel.CloseAsync();
+            }
+
+            await channel.DisposeAsync();
+        }
+        catch
+        {
+        }
     }
 
     private string PrefixIfNecessary(string name) =>
@@ -889,14 +1377,10 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
         var messageKey = messageKeyOverride ?? type.Name.ToSnakeCase();
         var exchange = PrefixIfNecessary($"{fanoutPublisherDomainLower}.{messageKey}");
 
+        using var publishTimeout = CreatePublishTimeout(cancellationToken);
         using var channel = await _publisherChannelPool.GetChannelAsync();
 
-        await channel.Channel.ExchangeDeclareAsync(
-            exchange: exchange,
-            type: ExchangeType.Fanout,
-            durable: true,
-            autoDelete: false,
-            cancellationToken: cancellationToken);
+        await EnsurePublisherExchangeAsync(channel.Channel, exchange, ExchangeType.Fanout, publishTimeout.Token);
 
         await channel.Channel.BasicPublishAsync(
             exchange: exchange,
@@ -904,7 +1388,7 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
             mandatory: false,
             basicProperties: properties,
             body: body,
-            cancellationToken: cancellationToken);
+            cancellationToken: publishTimeout.Token);
 
         if (!EventsExcludedFromPublishLog.Contains(type.Name))
         {
@@ -912,6 +1396,23 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
                 type.Name,
                 exchange);
         }
+    }
+
+    private async Task EnsurePublisherExchangeAsync(IChannel channel, string exchange, string type, CancellationToken cancellationToken)
+    {
+        if (_connectionProvider.IsPublisherExchangeDeclared(exchange))
+        {
+            return;
+        }
+
+        await channel.ExchangeDeclareAsync(
+            exchange: exchange,
+            type: type,
+            durable: true,
+            autoDelete: false,
+            cancellationToken: cancellationToken);
+
+        _connectionProvider.MarkPublisherExchangeDeclared(exchange);
     }
 
     private async Task PublishCompensationSessionFinalizedFanoutAsync(
@@ -943,14 +1444,10 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
         var messageKey = nameof(CompensationSessionFinalizedEvent).ToSnakeCase();
         var exchange = PrefixIfNecessary($"compensation.{messageKey}");
 
+        using var publishTimeout = CreatePublishTimeout(cancellationToken);
         using var channel = await _publisherChannelPool.GetChannelAsync();
 
-        await channel.Channel.ExchangeDeclareAsync(
-            exchange: exchange,
-            type: ExchangeType.Fanout,
-            durable: true,
-            autoDelete: false,
-            cancellationToken: cancellationToken);
+        await EnsurePublisherExchangeAsync(channel.Channel, exchange, ExchangeType.Fanout, publishTimeout.Token);
 
         await channel.Channel.BasicPublishAsync(
             exchange: exchange,
@@ -958,7 +1455,7 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IAsyncDisposable
             mandatory: false,
             basicProperties: properties,
             body: body,
-            cancellationToken: cancellationToken);
+            cancellationToken: publishTimeout.Token);
 
         if (!EventsExcludedFromPublishLog.Contains(nameof(CompensationSessionFinalizedEvent)))
         {

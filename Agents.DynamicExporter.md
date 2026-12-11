@@ -4,7 +4,7 @@ BiUM içinde kullanıcıya ait **asenkron Excel dışa aktarma** işleri. Kaynak
 
 ## 1. Varlıklar
 
-- **`DomainDynamicExportRequest`** (`__DYNAMIC_EXPORT_REQUEST`, `TenantBaseEntity`): `ApplicationId`, `Name`, `Status`, … — `TenantId`, `CorrelationId`, `CreatedBy` insert'te interceptor ile doldurulur; serviste yalnızca domain alanları set edilir.
+- **`DomainDynamicExportRequest`** (`__DYNAMIC_EXPORT_REQUEST`, `TenantBaseEntity`): `ApplicationId`, `Name`, `Status`, …, `ClaimedAt` (`CLAIMED_AT`), `ClaimedBy` (`CLAIMED_BY`), `AttemptCount` (`ATTEMPT_COUNT`) — `TenantId`, `CorrelationId`, `CreatedBy` insert'te interceptor ile doldurulur; serviste yalnızca domain alanları set edilir.
 - **`DomainDynamicExportFile`**: `ExportRequestId` FK, `Content` (byte[]) veya `StoragePath`
 
 Durum parametreleri: `Ids.Parameter.DynamicExportRequestStatus` (Pending, Processing, Ready, Failed, Expired). Parametre ve değer GUID'leri platform kataloğunda tanımlanır; repo seed kullanılmaz — tanım sonrası `Ids.Parameter` ile hizalanır.
@@ -29,7 +29,9 @@ Görünürlük: `CreatedBy == CorrelationContext.User.Id` **ve** `TenantId == Co
 
 - `BiUMBackgroundJobHost` (`IHostedService`): kayıtlı `IBiUMBackgroundJob` örneklerini periyodik çalıştırır
 - `DynamicExportBiUMBackgroundJob` (varsayılan aralık ~10 sn): `ProcessPendingExportsAsync`, `ExpireOldExportsAsync`
-- Eski ad: `DynamicExportBackgroundService` (ayrı hosted service); yeni işler `BiUMBackgroundJobHost` üzerinden kaydedilir
+- `DynamicExportBackgroundService` sınıfı kodda duruyor ama kayıtlı değil (çalışmaz); işler `BiUMBackgroundJobHost` üzerinden çalışır
+- **Claim (birden fazla pod)**: bekleyen kayıtlar Id listesi olarak okunur, her biri atomik `UPDATE … SET STATUS=Processing, CLAIMED_AT, CLAIMED_BY (pod adı), ATTEMPT_COUNT+1 WHERE ID=@id AND STATUS=Pending` ile alınır (`ExecuteUpdateAsync`; InMemory sağlayıcıda izlenen entity ile); 1 satır güncelleyen pod işler. İşlerken en fazla dakikada bir `CLAIMED_AT` yenilenir (heartbeat); claim başka poda geçtiyse iş sessizce bırakılır.
+- **Takılan işler**: `CLAIMED_AT` `StaleClaimMinutes` (15) dakikadan eski `Processing` kayıtlar her turda `Pending`'e döner; `ATTEMPT_COUNT >= MaxAttempts` (3) ise `Failed` + `export_timeout`. Pod kapanırken iptal edilen iş `Pending`'e döner (deneme sayılmaz). Son durum `CancellationToken.None` ile kaydedilir.
 - `DynamicExporterService.Worker`: kaynak URL'den `pageStart`/`pageSize` ile sayfalar (`IHttpClientsService.GetContent` — ham JSON; typed `PaginatedApiResponse` deserialize yok); döngü `totalCount` dolana kadar devam eder (`pageStart` her sayfada alınan satır sayısı kadar artar); `MaxExportRows`, `MaxFetchPages`, `TotalJobTimeoutMinutes`
 - **`SaveExportRequest.sourceParameters`**: yalnızca kaynak list API'sinin query parametreleri (BiDynamic `requestMapping` + opsiyonel `q`). `microserviceId`, `dataTableInstance`, `pageStart`, `pageSize` kayda yazılmaz; routing için `sourceMicroserviceId` kullanılır. Worker filtreleri GET query string'e taşır (`componentType`, `q`, …); select alanı `{ id }` object ise scalar `id` olarak normalize edilir.
 - `DynamicExportExcelWriter`: OpenXML streaming xlsx; `ExtractRowsFromApiResponse` `value` dizisini okur
@@ -44,6 +46,8 @@ Görünürlük: `CreatedBy == CorrelationContext.User.Id` **ve** `TenantId == Co
 | `MaxExportRows` | 1_000_000 |
 | `MaxFetchPages` | 500 |
 | `TotalJobTimeoutMinutes` | 60 (tüm export job; sayfa başına ayrı timeout yok — HTTP istemcisi varsayılan ~5 dk) |
+| `StaleClaimMinutes` | 15 (heartbeat yenilenmeyen `Processing` kaydı bu süreden sonra yeniden kuyruğa) |
+| `MaxAttempts` | 3 (aşılınca `Failed` + `export_timeout`) |
 | `TtlDays` | 3 |
 | `SmallExportRowThreshold` | 50_000 |
 | `ExportStoragePath` | null (bellek içi `Content`) |

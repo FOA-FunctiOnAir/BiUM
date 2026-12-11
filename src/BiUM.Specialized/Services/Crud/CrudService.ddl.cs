@@ -615,6 +615,7 @@ END;
         {
             colSql.Append($",{Quote(api2db["cStatus"])}");
             var session = CorrelationContext.CompensationSessionId;
+
             if (session.HasValue)
             {
                 AddParam(CompensationStatusCodes.Insert);
@@ -660,6 +661,7 @@ END;
     {
         var compensatible = version.DomainCrud?.Compensatible == true;
         string? oldJson = null;
+
         if (compensatible && CorrelationContext.CompensationSessionId is { } sx && sx != Guid.Empty)
         {
             oldJson = await GetCrudRowJsonUnfilteredAsync(version, id, ct);

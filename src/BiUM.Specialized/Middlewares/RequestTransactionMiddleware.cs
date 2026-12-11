@@ -83,7 +83,7 @@ public sealed class RequestTransactionMiddleware(RequestDelegate next)
 
                 if (transaction is not null)
                 {
-                    await transaction.CommitAsync(context.RequestAborted);
+                    await transaction.CommitAsync(CancellationToken.None);
                     await transaction.DisposeAsync();
                 }
 

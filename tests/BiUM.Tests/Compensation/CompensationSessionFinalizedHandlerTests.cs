@@ -12,6 +12,7 @@ public sealed class CompensationSessionFinalizedHandlerTests
     {
         var accessor = new Mock<ICorrelationContextAccessor>();
         accessor.SetupProperty(a => a.CorrelationContext);
+
         return new CompensationSessionFinalizedHandler(compensation, accessor.Object);
     }
 

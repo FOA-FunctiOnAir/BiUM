@@ -73,7 +73,9 @@ internal static class JsonReadHelpers
                 break;
             case JsonTokenType.String:
                 var s = r.GetString();
+
                 if (bool.TryParse(s, out var b)) { value = b; return true; }
+
                 if (long.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var i)) { value = i != 0; return true; }
 
                 break;
@@ -364,6 +366,7 @@ public sealed class JsonDateTimeLenientConverter : JsonConverter<DateTime>
         if (r.TokenType == JsonTokenType.String)
         {
             var s = r.GetString();
+
             if (string.IsNullOrWhiteSpace(s))
             {
                 return DateTime.MinValue;
@@ -490,6 +493,7 @@ public sealed class JsonTimeOnlyLenientConverter : JsonConverter<TimeOnly>
         if (r.TokenType == JsonTokenType.String)
         {
             var s = r.GetString();
+
             if (string.IsNullOrWhiteSpace(s))
             {
                 return TimeOnly.MinValue;
@@ -603,6 +607,7 @@ public sealed class JsonEnumNullConverterFactory : JsonConverterFactory
             var ctor = converterType.GetConstructor(Type.EmptyTypes)!;
             var factory = Expression.Lambda<Func<JsonConverter>>(
                 Expression.Convert(Expression.New(ctor), typeof(JsonConverter))).Compile();
+
             return factory();
         });
     }
@@ -624,6 +629,7 @@ public sealed class JsonEnumNullConverterFactory : JsonConverterFactory
             if (r.TokenType == JsonTokenType.String)
             {
                 var s = r.GetString();
+
                 if (string.IsNullOrWhiteSpace(s))
                 {
                     return default;
@@ -664,6 +670,7 @@ public sealed class JsonTimeSpanConverter : JsonConverter<TimeSpan>
         if (r.TokenType == JsonTokenType.String)
         {
             var s = r.GetString();
+
             if (string.IsNullOrWhiteSpace(s))
             {
                 return TimeSpan.Zero;
@@ -711,6 +718,7 @@ public sealed class JsonNullToEmptyListConverterFactory : JsonConverterFactory
             var ctor = convType.GetConstructor(Type.EmptyTypes)!;
             var factory = Expression.Lambda<Func<JsonConverter>>(
                 Expression.Convert(Expression.New(ctor), typeof(JsonConverter))).Compile();
+
             return factory();
         });
     }
@@ -756,6 +764,7 @@ public sealed class JsonNullableBoolConverter : JsonConverter<bool?>
         if (r.TokenType == JsonTokenType.String)
         {
             var s = r.GetString()?.Trim();
+
             if (string.IsNullOrEmpty(s))
             {
                 return null;

@@ -18,4 +18,6 @@ public partial class ServiceCalledEvent : BaseEvent
     public string? HttpMethod { get; set; }
     public long ExecutionTimeMs { get; set; }
     public bool Success { get; set; }
+    public string? QueryString { get; set; }
+    public int? StatusCode { get; set; }
 }

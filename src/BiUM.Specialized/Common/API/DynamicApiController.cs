@@ -25,6 +25,7 @@ public class DynamicApiController : ApiControllerBase
     {
         query ??= new Dictionary<string, string>();
         var (pageStart, pageSize, parameters) = ParseQuery(query);
+
         return _dynamicApiService.ExecuteAsync(
             code,
             Ids.Parameter.HttpType.Values.Get,

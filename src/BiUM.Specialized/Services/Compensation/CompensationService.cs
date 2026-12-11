@@ -280,6 +280,7 @@ public sealed class CompensationService : ICompensationService
         foreach (var group in byType)
         {
             var clr = ResolveEntityType(group.Key);
+
             if (clr is null) continue;
 
             var ids = group.Select(s => s.EntityId).Distinct().ToList();
@@ -699,6 +700,7 @@ public sealed class CompensationService : ICompensationService
     private static void ApplyJsonToEntity(object entity, string json)
     {
         var dict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);
+
         if (dict is null)
         {
             return;
@@ -711,6 +713,7 @@ public sealed class CompensationService : ICompensationService
             var prop = _propCache.GetOrAdd((type, kv.Key), static key =>
             {
                 var p = key.Item1.GetProperty(key.Item2, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+
                 return p?.CanWrite == true ? p : null;
             });
 

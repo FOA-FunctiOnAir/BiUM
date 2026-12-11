@@ -165,6 +165,15 @@ Services that sync metadata or use Bolt registers a second context via **`AddBol
 - **Inter-service HTTP**: `HttpClientsOptions` / **`IHttpClientsService`** (see [Agents.HttpClientService.md](Agents.HttpClientService.md)).
 - **gRPC**: `BiGrpcOptions` where the service calls other domains via gRPC.
 
+### 7.1 Background jobs
+
+- Every hosted job (`BackgroundService` / `IHostedService`) of a microservice lives in **`{Service}.Infrastructure/BackgroundJobs/<JobName>/`** together with **all files used only by that job** (queue, writer, models, keys, signals …); namespace follows the folder (`BiApp.<Service>.Infrastructure.BackgroundJobs.<JobName>`). Do not add a new top-level Infrastructure folder per job, and do not put jobs in `Services/`.
+- Class name suffix: **`HostedService`** (e.g. `GatewayServiceCatalogSnapshotHostedService`, `ResourcePublishHostedService`, `GenerationTimeoutHostedService`); older `Worker` / `BackgroundService` names are renamed when the job is moved.
+- Register in `AddDomainInfrastructureServices` with `services.AddHostedService<…>()`. Code shared with other features (repositories, clients) stays in its normal folder.
+- Simple fixed-interval jobs can instead implement BiUM `IBiUMBackgroundJob` (run by `BiUMBackgroundJobHost`, see [Agents.DynamicExporter.md](Agents.DynamicExporter.md)); jobs that need their own trigger, lease or lock keep their own `BackgroundService`.
+- This rule is for microservices. BiUM's own feature jobs (Bolt equalize, dynamic export, mapping warmup, RabbitMQ listener …) stay in their feature folder in BiUM.
+- Current layout: Configuration (`GatewayServiceCatalog`, `ResourcePublish`), Education.Assessment (`GenerationTimeout`), AiAssistant (`KnowledgeIndexer`, `LlmWarmup`, `QuestionGeneration`; their readers, TEI clients, LLM providers and SVG rasterizer stay in `Ai/` because other features use them through interfaces).
+
 ## 8. Configuration (`appsettings`)
 
 Common sections (presence depends on service):

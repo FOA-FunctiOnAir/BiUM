@@ -20,6 +20,7 @@ public sealed class DynamicApiMemoryCache : IDynamicApiMemoryCache
     {
         cancellationToken.ThrowIfCancellationRequested();
         _memoryCache.TryGetValue(BuildKey(key), out T? value);
+
         return Task.FromResult(value);
     }
 
@@ -27,6 +28,7 @@ public sealed class DynamicApiMemoryCache : IDynamicApiMemoryCache
     {
         cancellationToken.ThrowIfCancellationRequested();
         _memoryCache.Set(BuildKey(key), value, DynamicApiCacheTtl.Normalize(ttl));
+
         return Task.CompletedTask;
     }
 
@@ -34,12 +36,14 @@ public sealed class DynamicApiMemoryCache : IDynamicApiMemoryCache
     {
         cancellationToken.ThrowIfCancellationRequested();
         _memoryCache.Remove(BuildKey(key));
+
         return Task.CompletedTask;
     }
 
     public Task<bool> ExistsAsync(string key, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
         return Task.FromResult(_memoryCache.TryGetValue(BuildKey(key), out _));
     }
 

@@ -1,12 +1,13 @@
 using BiUM.Bolt.Database.Entities;
 using BiUM.Infrastructure.Common.Models;
+using BiUM.Specialized.Database;
 using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace BiUM.Specialized.Database;
+namespace BiUM.Bolt.Database;
 
 public interface IBaseBoltDbContext : IDbContext
 {

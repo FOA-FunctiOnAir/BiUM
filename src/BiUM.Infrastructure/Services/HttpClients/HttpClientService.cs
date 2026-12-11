@@ -59,6 +59,9 @@ public class HttpClientService : IHttpClientsService
     private static readonly ConcurrentDictionary<string, string> _urlClientKeyCache = new();
     // H-5: SemaphoreSlim sliding expiry — entries evicted after 30 min idle instead of accumulating forever.
     private static readonly TimeSpan ServiceInfoLockSlide = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan ServiceInfoLockWait = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ServiceInfoRequestTimeout = TimeSpan.FromSeconds(10);
+    private static readonly ConcurrentDictionary<Guid, ServiceDto> _lastKnownServices = new();
     private static readonly MediaTypeHeaderValue JsonMediaTypeHeaderValue = new(JsonContentType);
 
     private readonly IHttpClientFactory _httpClientFactory;
@@ -692,7 +695,6 @@ public class HttpClientService : IHttpClientsService
         }
     }
 
-
     private async Task<ApiResponse> CallServiceBase<TResponse>(
         Guid serviceId,
         Dictionary<string, dynamic>? parameters = null,
@@ -770,7 +772,7 @@ public class HttpClientService : IHttpClientsService
             var (rFinalUrl, rHttpMethod, response) =
                 isExternal
                     ? await ExecuteExternalCallAsync(service, parameters, cancellationToken)
-                    : await ExecuteInternalCallAsync(service, parameters, targetRootPath, cancellationToken);
+                    : await ExecuteInternalCallAsync(service, parameters, targetRootPath, targetMicroserviceId, cancellationToken);
 
             elapsed = Stopwatch.GetElapsedTime(startTimestamp);
 
@@ -830,6 +832,7 @@ public class HttpClientService : IHttpClientsService
         ServiceDto service,
         Dictionary<string, dynamic>? parameters,
         string? targetRootPath,
+        Guid? targetMicroserviceId,
         CancellationToken cancellationToken = default)
     {
         string? url;
@@ -892,6 +895,8 @@ public class HttpClientService : IHttpClientsService
         }
 
         TryAddCorrelationContext(request);
+
+        AddServiceIdentityHeaders(request, service.Id, targetMicroserviceId ?? service.MicroserviceId);
 
         var httpClient = GetHttpClient(service);
 
@@ -1136,6 +1141,8 @@ public class HttpClientService : IHttpClientsService
 
                 if (l1.Value is not null)
                 {
+                    _lastKnownServices[serviceId] = l1.Value;
+
                     return new ApiResponse<ServiceDto>(l1.Value);
                 }
             }
@@ -1149,10 +1156,30 @@ public class HttpClientService : IHttpClientsService
         var semaphore = _semaphoreLocks.GetOrCreate(cacheKey, entry =>
         {
             entry.SlidingExpiration = ServiceInfoLockSlide;
+
             return new SemaphoreSlim(1, 1);
         })!;
 
-        await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await semaphore.WaitAsync(ServiceInfoLockWait, cancellationToken).ConfigureAwait(false))
+        {
+            if (_lastKnownServices.TryGetValue(serviceId, out var lastKnownOnWait))
+            {
+                _logger.LogWarning("Service info lookup is busy, using last known value ServiceId={ServiceId}", serviceId);
+
+                return new ApiResponse<ServiceDto>(lastKnownOnWait);
+            }
+
+            var busyResult = new ApiResponse<ServiceDto>();
+
+            busyResult.AddMessage(new ResponseMessage()
+            {
+                Code = "service_info_timeout",
+                Message = $"Service info lookup timed out for {serviceId}",
+                Severity = MessageSeverity.Error
+            });
+
+            return busyResult;
+        }
 
         try
         {
@@ -1162,6 +1189,7 @@ public class HttpClientService : IHttpClientsService
                 try
                 {
                     var l1 = await _inMemoryClient.GetAsync<ServiceDto>(cacheKey).ConfigureAwait(false);
+
                     if (l1.Value is not null) return new ApiResponse<ServiceDto>(l1.Value);
                 }
                 catch { /* non-critical */ }
@@ -1180,6 +1208,8 @@ public class HttpClientService : IHttpClientsService
                             try { await _inMemoryClient.AddAsync(cacheKey, l2.Value, ServiceInfoL1CacheTtl).ConfigureAwait(false); }
                             catch { /* non-critical */ }
                         }
+
+                        _lastKnownServices[serviceId] = l2.Value;
 
                         return new ApiResponse<ServiceDto>(l2.Value);
                     }
@@ -1202,7 +1232,11 @@ public class HttpClientService : IHttpClientsService
 
                 var httpClient = GetHttpClient(finalUrl);
 
-                var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+                requestTimeout.CancelAfter(ServiceInfoRequestTimeout);
+
+                var response = await httpClient.SendAsync(request, requestTimeout.Token).ConfigureAwait(false);
 
                 elapsed = Stopwatch.GetElapsedTime(startTimestamp);
 
@@ -1211,7 +1245,7 @@ public class HttpClientService : IHttpClientsService
                         response,
                         external: false,
                         isSuccessful: response.IsSuccessStatusCode,
-                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                        cancellationToken: requestTimeout.Token).ConfigureAwait(false);
 
                 LogHttpClientFailureIfNeeded(nameof(GetServiceInfoAsync), httpMethod, finalUrl, response, result, serviceId, FormatOutboundRequestForLog(httpMethod, finalUrl, parameters, null, serviceId));
 
@@ -1219,6 +1253,8 @@ public class HttpClientService : IHttpClientsService
 
                 if (result.Success && result.Value is not null)
                 {
+                    _lastKnownServices[serviceId] = result.Value;
+
                     if (_redisClient is not null)
                     {
                         try { await _redisClient.AddAsync(cacheKey, result.Value, ServiceInfoL2CacheTtl).ConfigureAwait(false); }
@@ -1231,6 +1267,12 @@ public class HttpClientService : IHttpClientsService
                         catch { /* non-critical */ }
                     }
                 }
+                else if (_lastKnownServices.TryGetValue(serviceId, out var lastKnownOnFailure))
+                {
+                    _logger.LogWarning("Service info lookup failed, using last known value ServiceId={ServiceId}", serviceId);
+
+                    return new ApiResponse<ServiceDto>(lastKnownOnFailure);
+                }
 
                 return result;
             }
@@ -1241,6 +1283,13 @@ public class HttpClientService : IHttpClientsService
                 parameters ??= new Dictionary<string, dynamic> { ["Id"] = serviceId.ToString() };
 
                 LogHttpClientException(nameof(GetServiceInfoAsync), ex, finalUrl, httpMethod, serviceId, FormatOutboundRequestForLog(httpMethod, finalUrl, parameters, null, serviceId));
+
+                if (_lastKnownServices.TryGetValue(serviceId, out var lastKnownOnException))
+                {
+                    _logger.LogWarning("Service info lookup failed, using last known value ServiceId={ServiceId}", serviceId);
+
+                    return new ApiResponse<ServiceDto>(lastKnownOnException);
+                }
 
                 var result = new ApiResponse<ServiceDto>();
 
@@ -1398,6 +1447,22 @@ public class HttpClientService : IHttpClientsService
             var base64 = Convert.ToBase64String(bytes);
 
             request.Headers.TryAddWithoutValidation(HeaderKeys.CorrelationContext, base64);
+        }
+    }
+
+    internal static void AddServiceIdentityHeaders(HttpRequestMessage request, Guid serviceId, Guid microserviceId)
+    {
+        request.Headers.Remove(HeaderKeys.ServiceId);
+        request.Headers.Remove(HeaderKeys.MicroserviceId);
+
+        if (serviceId != Guid.Empty)
+        {
+            request.Headers.TryAddWithoutValidation(HeaderKeys.ServiceId, serviceId.ToString());
+        }
+
+        if (microserviceId != Guid.Empty)
+        {
+            request.Headers.TryAddWithoutValidation(HeaderKeys.MicroserviceId, microserviceId.ToString());
         }
     }
 
@@ -2078,6 +2143,7 @@ public class HttpClientService : IHttpClientsService
     {
         var httpFail = httpResponse is not null && !httpResponse.IsSuccessStatusCode;
         var apiFail = !result.Success;
+
         if (!httpFail && !apiFail)
         {
             return;

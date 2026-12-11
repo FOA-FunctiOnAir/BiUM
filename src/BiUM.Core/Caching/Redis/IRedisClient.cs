@@ -22,6 +22,7 @@ public interface IRedisClient : IDisposable
     Task<TimeSpan?> GetExpirationAsync(string key);
     Task<bool> SetExpirationAsync(string key, TimeSpan expiresIn);
     Task<long> IncrementAsync(string key, TimeSpan? expiry = null, CancellationToken cancellationToken = default);
+    Task<long> IncrementAsync(string key, long amount, TimeSpan? expiry = null, CancellationToken cancellationToken = default);
     Task<IEnumerable<string>> ScanKeysAsync(string pattern = "*");
     Task<string?> GetRawAsync(string key);
     Task<IDictionary<string, string>> GetServerInfoAsync();

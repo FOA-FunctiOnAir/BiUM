@@ -32,7 +32,7 @@ graph TD
 - **Framework**: .NET 10
 - **ORM**: Entity Framework Core 10 (SQL Server, PostgreSQL, InMemory, Sqlite for tests)
 - **Messaging**: RabbitMQ (`RabbitMQ.Client` 7, BiUM's own client; no MassTransit)
-- **Logging**: OpenTelemetry (Protocol & Console Exporters)
+- **Logging**: OpenTelemetry (Protocol & Console Exporters); unhandled exceptions (including startup failures) are exported synchronously by `UnhandledExceptionReporter` before the process dies — see [Agents.RequestPipeline.md](Agents.RequestPipeline.md) §0
 - **gRPC**: Grpc.AspNetCore
 - **Validation**: FluentValidation
 - **Mapping**: engine-agnostic `IObjectMapper` (`BiUM.Core.Mapping`); engine packages `BiUM.Mapping.AutoMapper`, `BiUM.Mapping.BiMapper` (own engine, BiUM.BiMapper) and `BiUM.Mapping.Mapster` — see [Agents.Mapping.md](Agents.Mapping.md)
@@ -106,7 +106,7 @@ graph TD
     - `Services/`: `ICrudService`, `ICompensationService`, and related behavior: [Agents.Crud.md](Agents.Crud.md). Uses `IHttpClientsService` for outbound calls where documented in [Agents.HttpClientService.md](Agents.HttpClientService.md).
     - `ApplicationExtensions.Services.cs`: `ConfigureSpecializedServices` (DI registrations, MVC filters); `ApplicationExtensions.App.cs`: `UseSpecialized`.
     - `Database/DatabaseConnectionStrings`: shared connection string preparation for the main / Bolt / native / lock connections — values given in the connection string are kept; otherwise PostgreSQL gets `Maximum Pool Size=30` (native: the `maxPoolSize` argument), `Keepalive=30`, and every PostgreSQL / MSSQL connection gets `Application Name=BiApp.<Domain>` (`.Bolt`, `.Native.<name>`, `.Lock` suffixes) so sessions are identifiable in `pg_stat_activity` / `sys.dm_exec_sessions`.
-    - Health checks: `/health/live` = `self` only (process alive); `/health/ready` = `self` + main `IDbContext` (`AddDbContextCheck`, tag `ready`) + `rabbitmq` + native databases. A broken DB or broker makes the pod not ready instead of restarting it.
+    - Health checks: `/health/live` = `self` only (process alive); `/health/ready` = `self` + main `IDbContext` (`AddDbContextCheck`, tag `ready`) + `rabbitmq` + native databases. A broken DB or broker makes the pod not ready instead of restarting it. Both answer only after `SyncAll` (migrations) is done, so the Kubernetes startup probe window must cover the longest migration. `/health*` requests are excluded from tracing.
     - Migrations: `EfDatabaseInitialiser` runs `MigrateAsync` with command timeout 0 (no limit) and restores the context timeout afterwards; PostgreSQL native migrations (including the advisory lock wait) also run without a command timeout (MSSQL already did).
 
 - **`BiUM.Bolt`**: Specialized Data Access.
@@ -142,6 +142,8 @@ graph TD
 - [BiApp.Device.CallGuard](../BiApp.Device.CallGuard/AGENTS.md)
 - [BiApp.Diagram](../BiApp.Diagram/AGENTS.md)
 - [BiApp.Dms](../BiApp.Dms/AGENTS.md)
+- [BiApp.Energy.Billing](../BiApp.Energy.Billing/AGENTS.md)
+- [BiApp.Energy.Management](../BiApp.Energy.Management/AGENTS.md)
 - [BiApp.Energy.Tracking](../BiApp.Energy.Tracking/AGENTS.md)
 - [BiApp.Expenses](../BiApp.Expenses/AGENTS.md)
 - [BiApp.Foactor](../BiApp.Foactor/AGENTS.md)

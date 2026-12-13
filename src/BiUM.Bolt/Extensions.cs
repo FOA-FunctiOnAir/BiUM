@@ -24,7 +24,9 @@ public static partial class ConfigureApp
     {
         var section = configuration.GetSection(BoltOptions.Name);
 
-        var boltOptions = section.Get<BoltOptions>() ?? throw new ApplicationStartupException(nameof(BoltOptions));
+        var boltOptions = section.Get<BoltOptions>() ?? throw new ApplicationStartupException(
+            $"Configuration section '{BoltOptions.Name}' is missing. Add it to appsettings (in cluster environments: charts/services/<env>/<service>/values.yaml) with " +
+            $"{nameof(BoltOptions.Enable)}, {nameof(BoltOptions.Branch)}, {nameof(BoltOptions.Server)} and {nameof(BoltOptions.ConnectionString)}; set {nameof(BoltOptions.Enable)} to false when Bolt is not used");
 
         var environment = configuration.GetSection(BiAppOptions.Name)[nameof(BiAppOptions.Environment)];
         var mainDatabaseName = BoltDatabaseExtensions.TryGetMainDatabaseName(configuration);
@@ -61,6 +63,11 @@ public static partial class ConfigureApp
         if (string.IsNullOrWhiteSpace(boltDatabaseName))
         {
             return services;
+        }
+
+        if (string.IsNullOrWhiteSpace(boltOptions.ConnectionString))
+        {
+            throw new ApplicationStartupException($"'{BoltOptions.Name}:{nameof(BoltOptions.ConnectionString)}' is empty while '{BoltOptions.Name}:{nameof(BoltOptions.Enable)}' is true");
         }
 
         var connectionString = string.Format(boltOptions.ConnectionString, boltDatabaseName);

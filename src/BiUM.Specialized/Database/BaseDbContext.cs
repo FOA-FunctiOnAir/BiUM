@@ -173,8 +173,28 @@ public class BaseDbContext : DbContext, IDbContext
         {
             modelBuilder.ApplyEncryptedDataConversion(BiAppOptions.EncryptionKey);
         }
+        else
+        {
+            LogMissingEncryptionKey(modelBuilder);
+        }
 
         base.OnModelCreating(modelBuilder);
+    }
+
+    private void LogMissingEncryptionKey(ModelBuilder modelBuilder)
+    {
+        var propertyNames = modelBuilder.GetEncryptedDataPropertyNames();
+
+        if (propertyNames.Count == 0)
+        {
+            return;
+        }
+
+        _logger?.LogError(
+            "{DbContext} has encrypted properties but '{EncryptionKeySetting}' is empty, values are stored as plain text: {EncryptedProperties}",
+            GetType().Name,
+            $"{BiAppOptions.Name}:{nameof(BiAppOptions.EncryptionKey)}",
+            string.Join(", ", propertyNames));
     }
 
     // ICompensation: sadece commit edilmiş veya kendi session'ına ait pending kayıtlar görünür.

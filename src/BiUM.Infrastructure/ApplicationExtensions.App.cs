@@ -6,6 +6,7 @@ using BiUM.Core.Constants;
 using BiUM.Core.Licensing;
 using BiUM.Infrastructure.Common.Licensing;
 using BiUM.Infrastructure.Middlewares;
+using BiUM.Infrastructure.Services.Diagnostics;
 using HealthChecks.UI.Client;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics;
@@ -142,18 +143,7 @@ public static partial class ApplicationExtensions
                 }
             }));
 
-        AppDomain.CurrentDomain.UnhandledException +=
-            (_, args) =>
-            {
-                if (args.ExceptionObject is Exception ex)
-                {
-                    logger.LogError(ex, "An unhandled exception occurred");
-                }
-                else
-                {
-                    logger.LogError("An unhandled exception occurred, but no Exception object was provided");
-                }
-            };
+        _ = app.Lifetime.ApplicationStarted.Register(UnhandledExceptionReporter.MarkCurrentStarted);
 
         TaskScheduler.UnobservedTaskException +=
             (_, args) =>

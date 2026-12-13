@@ -4,7 +4,7 @@ Bolt carries **System tenant definitions** (parameters, screens, services, BiUM 
 
 ## 1. Roles (`BoltOptions`)
 
-`BoltOptions` (`BiUM.Core.Common.Configs`) is bound from the `BoltOptions` section. `AddBolt` post-configures `Environment` (from `BiAppOptions:Environment`) and `MainDatabaseName` (database of `Databases:Default`); config cannot override them.
+`BoltOptions` (`BiUM.Core.Common.Configs`) is bound from the `BoltOptions` section. `AddBolt` post-configures `Environment` (from `BiAppOptions:Environment`) and `MainDatabaseName` (database of `Databases:Default`); config cannot override them. A missing section, or `Enable: true` with an empty `ConnectionString`, stops the service at startup with an `ApplicationStartupException` that names the setting; every ms `values.yaml` in every environment carries the section, also when the ms does not call `AddBolt` yet.
 
 | Property | Meaning |
 |---|---|

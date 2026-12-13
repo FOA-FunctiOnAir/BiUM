@@ -21,7 +21,7 @@ Bu belge, EF Core üzerinde **`[EncryptedData]`** ile işaretli `string` özelli
 ## 4. `BaseDbContext` entegrasyonu
 
 - **`BiUM.Specialized/Database/BaseDbContext.cs`** — `OnModelCreating` içinde `BiAppOptions.EncryptionKey` **doluysa** `modelBuilder.ApplyEncryptedDataConversion(BiAppOptions.EncryptionKey)` çağrılır.
-- Anahtar yoksa dönüştürücü uygulanmaz; özellikler düz metin kalır.
+- Anahtar yoksa dönüştürücü uygulanmaz; özellikler düz metin kalır. Modelde `[EncryptedData]` alanı varsa model kurulurken alan adlarıyla birlikte **`LogError`** yazılır (servis açılmaya devam eder).
 
 ## 5. Yapılandırma
 

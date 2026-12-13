@@ -9,6 +9,7 @@ using BiUM.Infrastructure.MagicOnion.Filters.Client;
 using BiUM.Infrastructure.MagicOnion.Filters.Server;
 using BiUM.Infrastructure.MagicOnion.Serialization;
 using BiUM.Infrastructure.Services.Authorization;
+using BiUM.Infrastructure.Services.Diagnostics;
 using BiUM.Infrastructure.Services.File;
 using BiUM.Infrastructure.Services.Serialization;
 using Grpc.Net.Client;
@@ -54,6 +55,22 @@ public static partial class ApplicationExtensions
 
         var appOptions = appOptionsSection.Get<BiAppOptions>();
 
+        var serviceName = $"BiApp.{appOptions?.Domain ?? "Unknown"}";
+        var deploymentEnvironment = string.IsNullOrEmpty(appOptions?.Environment) ? builder.Environment.EnvironmentName : appOptions.Environment;
+
+        void ConfigureTelemetryResource(ResourceBuilder resource)
+        {
+            resource
+                .AddService(serviceName, serviceInstanceId: Environment.MachineName)
+                .AddAttributes(new Dictionary<string, object>
+                {
+                    ["deployment.environment"] = deploymentEnvironment,
+                    ["k8s.pod.name"] = Environment.MachineName
+                });
+        }
+
+        var unhandledExceptionReporter = UnhandledExceptionReporter.Attach(builder.Configuration, ConfigureTelemetryResource);
+
         var isNotProductionLike =
             builder.Environment.IsDevelopment() ||
             appOptions is not { Environment: BiAppEnvironments.Production or BiAppEnvironments.Sandbox or "Staging" or "QA" };
@@ -82,8 +99,6 @@ public static partial class ApplicationExtensions
 
         builder.Services.AddHealthChecks();
 
-        var serviceName = $"BiApp.{appOptions?.Domain ?? "Unknown"}";
-
         builder.Services.AddSingleton(_ => new ActivitySource(serviceName));
 
         builder.Logging.ClearProviders();
@@ -91,19 +106,13 @@ public static partial class ApplicationExtensions
         {
             logging.IncludeScopes = true;
             logging.IncludeFormattedMessage = true;
+            logging.AddProcessor(unhandledExceptionReporter);
             logging.AddOtlpExporter();
             logging.AddConsoleExporter(builder.Environment);
         });
 
         builder.Services.AddOpenTelemetry()
-            .ConfigureResource(resource =>
-                resource
-                    .AddService(serviceName, serviceInstanceId: Environment.MachineName)
-                    .AddAttributes(new Dictionary<string, object>
-                    {
-                        ["deployment.environment"] = string.IsNullOrEmpty(appOptions?.Environment) ? builder.Environment.EnvironmentName : appOptions.Environment,
-                        ["k8s.pod.name"] = Environment.MachineName
-                    }))
+            .ConfigureResource(ConfigureTelemetryResource)
             .WithMetrics(metrics =>
                 metrics
                     .AddAspNetCoreInstrumentation()
@@ -118,7 +127,7 @@ public static partial class ApplicationExtensions
                 tracing
                     .AddSource(serviceName)
                     .AddSource(BiUM.Core.Common.Utils.EncryptionHelper.ActivitySourceName)
-                    .AddAspNetCoreInstrumentation()
+                    .AddAspNetCoreInstrumentation(options => options.Filter = context => !context.Request.Path.StartsWithSegments("/health"))
                     .AddHttpClientInstrumentation(options =>
                     {
                         options.EnrichWithException = (activity, exception) =>

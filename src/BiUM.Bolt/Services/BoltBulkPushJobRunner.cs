@@ -74,11 +74,13 @@ public sealed class BoltBulkPushJobRunner : IDisposable
                 Status = StatusRunning
             };
 
-            await _jobStore.SaveAsync(job.ToDto(), current: true);
+            var started = job.ToDto();
+
+            await _jobStore.SaveAsync(started, current: true);
 
             _ = Task.Run(() => RunAsync(job, correlationContext, lockHandle));
 
-            return job.ToDto();
+            return started;
         }
         finally
         {

@@ -441,13 +441,9 @@ public sealed class CompensationService : ICompensationService
 
         if (message.CorrelationId != Guid.Empty)
         {
-            _correlationContextAccessor.CorrelationContext = new CorrelationContext
-            {
-                CorrelationId = message.CorrelationId,
-                ApplicationId = originalContext?.ApplicationId ?? Guid.Empty,
-                TenantId = originalContext?.TenantId,
-                LanguageId = originalContext?.LanguageId ?? CorrelationContext.DefaultLanguageId
-            };
+            _correlationContextAccessor.CorrelationContext = (originalContext ?? CorrelationContext.Empty)
+                .WithCorrelationId(message.CorrelationId)
+                .WithoutCompensationSessionId();
         }
 
         try

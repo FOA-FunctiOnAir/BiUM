@@ -13,15 +13,14 @@ public sealed class CorrelationContextAccessor : ICorrelationContextAccessor
         get => CorrelationContextCurrent.Value?.Context;
         set
         {
-            // Clear current CorrelationContext trapped in the AsyncLocals, as its done.
-            CorrelationContextCurrent.Value?.Context = null;
-
-            if (value is not null)
+            if (value is null)
             {
-                // Use an object indirection to hold the CorrelationContext in the AsyncLocal,
-                // so it can be cleared in all ExecutionContexts when its cleared.
-                CorrelationContextCurrent.Value = new CorrelationContextHolder { Context = value };
+                CorrelationContextCurrent.Value?.Context = null;
+
+                return;
             }
+
+            CorrelationContextCurrent.Value = new CorrelationContextHolder { Context = value };
         }
     }
 

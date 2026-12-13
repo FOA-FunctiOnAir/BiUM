@@ -32,7 +32,10 @@ Outbound HTTP istemcisi aynı sözleşmeyi kullanır; bkz. [Agents.HttpClientSer
 
 ## 4. Erişim (AsyncLocal)
 
-- **`CorrelationContextAccessor`** (`BiUM.Infrastructure/Services/Authorization/CorrelationContextAccessor.cs`): `AsyncLocal` üzerinden istek içi bağlam; setter dolaylı tutamaç ile önceki bağlamı temizler.
+- **`CorrelationContextAccessor`** (`BiUM.Infrastructure/Services/Authorization/CorrelationContextAccessor.cs`): `AsyncLocal` üzerinden istek içi bağlam.
+  - **Yeni bağlam atamak** yalnız atayan metodu ve çağırdıklarını etkiler; çağıran metot kendi bağlamını görmeye devam eder. `async` bir alt metotta "değiştir → `finally` içinde geri yükle" bu yüzden güvenlidir.
+  - `async` alt metotta atanan bağlam **çağırana ulaşmaz**; çağıranın da görmesi gerekiyorsa alt metot yeni bağlamı döndürür, atamayı çağıran yapar.
+  - **`null` atamak** geçerli tutamacı temizler; aynı tutamacı paylaşan çağıran ve alt akışlar da boş görür.
 
 ## 4b. `ICorrelationContextProvider`
 

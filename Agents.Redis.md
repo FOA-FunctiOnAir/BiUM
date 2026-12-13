@@ -54,6 +54,7 @@ Profilde **`Enable: false`** ise:
 
 - `IRedisClient` kayıtlıysa `IDistributedLock` Redis kilidini kullanır (`AddIfNotExistsAsync` / `ReplaceIfEqualsAsync` / `RemoveIfEqualsAsync`, anahtar `bium:lock:{environment}:{domain}:{name}`): [Agents.DistributedLock.md](Agents.DistributedLock.md).
 - `AddAsync` / `AddIfNotExistsAsync` / `ReplaceIfEqualsAsync` / `RemoveIfEqualsAsync` değerleri JSON (`JsonSerializer.Serialize`) olarak yazar ve karşılaştırır; koşullu işlemlerde değer ile beklenen değer aynı biçimde serileşir (string `"token"` olarak saklanır).
+- `GetAsync<T>` / `GetAllAsync<T>` aynı JSON biçimini çözer: `string` ve `bool` dahil her tip yazıldığı gibi geri gelir. Tırnaksız (JSON olmayan) ham string değer değiştirilmeden döner (`RedisValueExtensions.ToValueOfType`).
 - Bolt toplu gönderim ilerlemesi `bium:bolt-push:{environment}:{domain}:{jobId}` anahtarında tutulur ([Agents.Bolt.md](Agents.Bolt.md) §3).
 - Bolt durum özeti (son gönderim, son karşılaştırma + sonuçları, son Bolt'tan güncelleme) `bium:bolt-status:{serviceKey}:{push|compare|compare-items|equalize}` anahtarlarındadır (anahtarda ortam yok; her ortamın Redis'i ayrı). Ortamdaki tüm ms aynı Redis'i kullandığı için Configuration bunları doğrudan okur ([Agents.Bolt.md](Agents.Bolt.md) §8).
 

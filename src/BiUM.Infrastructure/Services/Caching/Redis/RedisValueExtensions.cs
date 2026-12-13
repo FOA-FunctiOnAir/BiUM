@@ -93,60 +93,28 @@ internal static class RedisValueExtensions
 
     public static T ToValueOfType<T>(this RedisValue redisValue)
     {
-        var type = typeof(T);
-
-        if (type == typeof(bool) || type == typeof(string) || type.IsNumericType())
+        if (typeof(T) == typeof(string))
         {
-            return (T)Convert.ChangeType(redisValue, type);
-        }
-
-        if (type == typeof(bool?) || type.IsNullableNumericType())
-        {
-            return redisValue.IsNull ? default! : (T)Convert.ChangeType(redisValue, Nullable.GetUnderlyingType(type)!);
+            return (T)(object)ReadString(redisValue.ToString());
         }
 
         return JsonSerializer.Deserialize<T>((byte[])redisValue!, DeserializeOptions)!;
     }
 
-    public static bool IsNumericType(this object o)
+    private static string ReadString(string value)
     {
-        switch (Type.GetTypeCode(o.GetType()))
+        if (value.Length < 2 || value[0] != '"' || value[^1] != '"')
         {
-            case TypeCode.Byte:
-            case TypeCode.SByte:
-            case TypeCode.UInt16:
-            case TypeCode.UInt32:
-            case TypeCode.UInt64:
-            case TypeCode.Int16:
-            case TypeCode.Int32:
-            case TypeCode.Int64:
-            case TypeCode.Decimal:
-            case TypeCode.Double:
-            case TypeCode.Single:
-                return true;
-            default:
-                return false;
+            return value;
         }
-    }
 
-    public static bool IsNullableNumericType(this object o)
-    {
-        switch (Type.GetTypeCode(Nullable.GetUnderlyingType(o.GetType())))
+        try
         {
-            case TypeCode.Byte:
-            case TypeCode.SByte:
-            case TypeCode.UInt16:
-            case TypeCode.UInt32:
-            case TypeCode.UInt64:
-            case TypeCode.Int16:
-            case TypeCode.Int32:
-            case TypeCode.Int64:
-            case TypeCode.Decimal:
-            case TypeCode.Double:
-            case TypeCode.Single:
-                return true;
-            default:
-                return false;
+            return JsonSerializer.Deserialize<string>(value) ?? value;
+        }
+        catch (JsonException)
+        {
+            return value;
         }
     }
 

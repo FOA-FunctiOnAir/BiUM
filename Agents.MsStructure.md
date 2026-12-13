@@ -142,6 +142,18 @@ Framework and dynamic UI resolve stored **Guids** to human-readable labels via *
 
 Do not use `BaseQueryDto<List<>>`, `IQueryHandler`, or `PaginatedApiResponse` for ForNames endpoints. Cross-service enrichment (e.g. **BiApp.Stocks** composed stock labels) still applies the ids filter on the local entity **before** outbound calls.
 
+### {Verb}Fw*ForAi (AI-only endpoints)
+
+**`Fw`** in an endpoint name means "called by the framework" (form selects, ForNames, ForParameter and similar). An endpoint bound to a screen action (filter, save, delete) or called by a BPMN flow has no `Fw` in its name: `GetCompanyAccounts`, not `GetFwCompanyAccounts`.
+
+Every endpoint written for and called only by **BiApp.AiAssistant** is named **`{Verb}Fw{Entity}ForAi`** (`GetFwHomeworkStudentsForAi`, `GetFwScreenForAi`, `SaveFwMetadataForAi`), so the code shows which APIs the AI uses.
+
+- The suffix is used everywhere: folder, query / command, handler, DTO (`GetFwXForAiDto`), repository method, controller action, Configuration `SERVICE` name and URL, and the service id constant in AiAssistant.
+- The Gateway returns **404** for every path ending with `ForAi`. AiAssistant calls them inside the cluster with `IHttpClientsService.CallService` (service id) and the user's `CorrelationContext`. The owning service still checks the user's permission.
+- The AI may call an existing `Fw` endpoint as it is (`GetFwCustomerForNames`). It must **never** call an endpoint without `Fw`: add a `…ForAi` endpoint in the owning service instead, with its own request and DTO. The new endpoint may run the same internal method as the screen / BPMN endpoint, so the rules stay in one place.
+- AiAssistant enforces this: `BusinessGatewayClient` refuses an agent service whose name has no `Fw`.
+- Standard response messages from AiAssistant to another service (Messaging `ReceiveAiResponse`) are not AI endpoints and keep their name.
+
 ## 5. Persistence
 
 - **`AddDatabase<TDbContext, TInitialiser>(configuration)`** registers the main EF Core context from `Databases:Default` (see [Agents.Database.md](Agents.Database.md)).

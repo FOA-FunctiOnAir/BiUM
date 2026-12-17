@@ -233,7 +233,7 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
 
     private void CollectTranslationChanges(DbContext? dbContext)
     {
-        if (dbContext is null || !_entityChangeEventOptions.Enable)
+        if (dbContext is null || !_entityChangeEventOptions.Enable || EntityChangesSuppressionScope.IsSuppressed)
         {
             return;
         }
@@ -263,7 +263,7 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
 
     private void CollectEntityChange(EntityEntry<IBaseEntity> entry, EntityState effectiveState, bool ownedChanged)
     {
-        if (!_entityChangeEventOptions.Enable)
+        if (!_entityChangeEventOptions.Enable || EntityChangesSuppressionScope.IsSuppressed)
         {
             return;
         }

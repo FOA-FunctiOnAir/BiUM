@@ -1,7 +1,6 @@
 using BiUM.Infrastructure.Services.Caching.Redis;
 using FluentAssertions;
 using StackExchange.Redis;
-using System;
 using System.Text.Json;
 using Xunit;
 

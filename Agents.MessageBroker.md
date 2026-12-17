@@ -180,6 +180,7 @@ Hedef mikroserviste tüketim: ilgili event tipinde **`[Event]` boş**, **`StartC
 - `[Event(Exchange = "aiassistant")]` (Seçenek 3, tüketici AiAssistant). Commit edilen transaction başına **tek** mesaj: `Domain` (`BiAppOptions.Domain`), `TenantId`, `Changes[{ Table, Operation (Created/Updated/Deleted), Ids[] }]`. Tablo adı EF metadata'sından (`GetTableName()`); soft delete `Deleted` olarak gelir. Çeviri tabloları (`ITranslationBaseEntity`, ör. `FIELD_TRANSLATION`) her zaman `Updated` ve **`Ids` = ana kaydın `RECORD_ID`'si** ile gelir (çevirinin kendi Id'si değil).
 - Yapılandırma: `EntityChangeEvents:Enable` (varsayılan `true`), `EntityChangeEvents:ExcludedTables` (yüksek frekanslı tablolar). `__PENDING_EVENT` her zaman hariç.
 - EF dışı yazımlar (`INativeDatabase`, SQL script) olay üretmez.
+- `EntityChangesSuppressionScope` (`BiUM.Core.MessageBroker`, AsyncLocal): açıkken `EntitySaveChangesInterceptor` değişiklik toplamaz, mesaj yayınlanmaz. Yalnız Bolt `EqualizeAsync` sırasında açılır.
 
 ## 4.3. Standart entity olayları (`EntityEvent`)
 

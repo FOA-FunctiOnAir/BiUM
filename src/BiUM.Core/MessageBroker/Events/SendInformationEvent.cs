@@ -4,7 +4,7 @@ using System.Collections.Generic;
 
 namespace BiUM.Core.MessageBroker.Events;
 
-[Event(Exchange = "information")]
+[Event(Exchange = "information", ConsumerConcurrency = 2)]
 [MemoryPackable]
 public partial class SendInformationEvent : BaseEvent
 {

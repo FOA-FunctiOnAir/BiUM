@@ -8,6 +8,8 @@ public static class LicenseCacheKeys
     public const string HolderEntitlementsPrefix = "biapp:subscription:holder-entitlements:";
     public const string PackageContents = "biapp:subscription:package-contents";
     public const string QuotaPrefix = "biapp:subscription:quota:";
+    public const string UserQuotaPrefix = "biapp:subscription:quota-user:";
+    public const string ExceededReportPrefix = "bium:license-exceeded:";
 
     public static readonly TimeSpan RedisTtl = TimeSpan.FromHours(12);
     public static readonly TimeSpan MemoryTtl = TimeSpan.FromSeconds(60);
@@ -43,6 +45,28 @@ public static class LicenseCacheKeys
         var useUser = scope is LicenseScope.User or LicenseScope.UserApplication;
 
         return Quota(featureCode, holderId, useApplication ? applicationId : null, useUser ? userId : null, utcNow, period);
+    }
+
+    public static string UserQuotaUser(string featureCode, Guid holderId, Guid applicationId, Guid userId, DateTime utcNow)
+    {
+        return $"{UserQuotaPrefix}{featureCode}:{holderId}:{applicationId}:u:{userId}:{QuotaPeriodKey(utcNow, LicenseQuotaPeriod.Monthly)}";
+    }
+
+    public static string UserQuotaRoleType(string featureCode, Guid holderId, Guid applicationId, Guid roleType, DateTime utcNow)
+    {
+        return $"{UserQuotaPrefix}{featureCode}:{holderId}:{applicationId}:r:{roleType}:{QuotaPeriodKey(utcNow, LicenseQuotaPeriod.Monthly)}";
+    }
+
+    public static string UserQuotaHolderPattern(Guid holderId, DateTime utcNow)
+    {
+        return $"{UserQuotaPrefix}*:{holderId}:*:{QuotaPeriodKey(utcNow, LicenseQuotaPeriod.Monthly)}";
+    }
+
+    public static string ExceededReport(Guid holderId, string featureCode, Guid? applicationId, DateTime utcNow)
+    {
+        var application = applicationId is { } appId && appId != Guid.Empty ? appId.ToString() : "-";
+
+        return $"{ExceededReportPrefix}{featureCode}:{holderId}:{application}:{utcNow.ToString("yyyyMMddHH", CultureInfo.InvariantCulture)}";
     }
 
     public static string QuotaPeriodKey(DateTime utcNow, LicenseQuotaPeriod period)

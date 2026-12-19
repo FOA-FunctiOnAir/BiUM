@@ -8,4 +8,5 @@ public static class LicenseMessageCodes
     public const string Suspended = "license_suspended";
     public const string Passive = "license_passive";
     public const string UsageAccessDenied = "license_usage_access_denied";
+    public const string UserQuotaExceeded = "license_user_quota_exceeded";
 }

@@ -142,10 +142,11 @@ public sealed class BoltEqualizeRunner : IDisposable
             run.Status = result.Error is null ? BoltJobStatuses.Completed : BoltJobStatuses.Failed;
 
             _logger.LogInformation(
-                "Bolt equalize finished ({Trigger}): {Applied} of {Pending} groups applied, {Cleared} cache keys cleared.",
+                "Bolt equalize finished ({Trigger}): {Applied} of {Pending} groups applied, {Rows} rows changed, {Cleared} cache keys cleared.",
                 run.Trigger,
                 result.AppliedGroups,
                 result.PendingGroups,
+                result.AppliedRows,
                 result.ClearedKeys);
         }
         catch (Exception ex)

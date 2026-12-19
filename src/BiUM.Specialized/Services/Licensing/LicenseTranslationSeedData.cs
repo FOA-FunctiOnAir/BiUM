@@ -91,6 +91,20 @@ internal sealed class LicenseTranslationSeedData : IBiUMTranslationSeedSource
             new(Guid.Parse("01a26503-3d34-7e6c-8c7c-5b194e3930f6"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "O uso da licença só pode ser lido pelo titular da licença, pelo tenant System ou por um cliente de aplicação."),
             new(Guid.Parse("01a26503-3d37-7aa2-9918-7ac49d4a5626"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Litsenziyadan foydalanishni faqat litsenziya egasi, System tenanti yoki ilova mijozi o'qiy oladi."),
             new(Guid.Parse("01a26503-3d39-78aa-be0e-d44eca81c928"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Lisenziya istifadəsini yalnız lisenziya sahibi, System tenantı və ya tətbiq müştərisi oxuya bilər.")
+        ]),
+        new(Guid.Parse("01a28f9b-8aa1-770f-9408-f86f7c9200fc"), "license_user_quota_exceeded",
+        [
+            new(Guid.Parse("01a28f9b-8aa4-740c-8a5f-2e3f0e6c1596"), Guid.Parse("c7b4e773-c3c7-5923-a931-d3f3d6fc66d3"), "Firmanızın bu uygulamada size tanıdığı aylık kullanım hakkı doldu. Ek hak için firma yöneticinize başvurun."),
+            new(Guid.Parse("01a28f9b-8aa6-717c-a3a9-2a2a9b2f764f"), Guid.Parse("cb22c1d7-bd52-5dd9-8b31-0031b4a53880"), "The monthly allowance your organisation has given you in this application has been used up. Ask your organisation administrator for more."),
+            new(Guid.Parse("01a28f9b-8aa9-7b7d-8906-eb488bd21faa"), Guid.Parse("df56d15e-ba49-53d3-b950-c4ce9df0e661"), "تم استنفاد الحصة الشهرية التي منحتها لك مؤسستك في هذا التطبيق. اطلب المزيد من مسؤول مؤسستك."),
+            new(Guid.Parse("01a28f9b-8aab-7582-8c8b-5210b8244072"), Guid.Parse("1b4f36bb-08a8-4e86-a6d2-3a3f09a71bb3"), "Das monatliche Kontingent, das Ihre Organisation Ihnen in dieser Anwendung gewährt, ist aufgebraucht. Wenden Sie sich für mehr an Ihren Administrator."),
+            new(Guid.Parse("01a28f9b-8aae-741c-89f4-73211373e50d"), Guid.Parse("6c2c103f-fe48-44fa-96b0-f1c4573eb66a"), "Месячный лимит, выделенный вам организацией в этом приложении, исчерпан. Обратитесь к администратору организации."),
+            new(Guid.Parse("01a28f9b-8ab0-7037-8ec8-cc651815369c"), Guid.Parse("aaa632ff-d69e-46c3-844b-7ea88e229d46"), "您的组织在此应用中为您分配的每月额度已用完。请联系组织管理员获取更多额度。"),
+            new(Guid.Parse("01a28f9b-8ab3-7e74-b0c0-0f78b469480a"), Guid.Parse("4759c07d-9e22-44bd-ade4-fca41b1b5831"), "Se agotó la cuota mensual que su organización le asignó en esta aplicación. Solicite más a su administrador."),
+            new(Guid.Parse("01a28f9b-8ab5-76af-bf1b-ac135da51876"), Guid.Parse("4c535b36-8f76-4b95-a7a8-8dfab562a216"), "Le quota mensuel attribué par votre organisation dans cette application est épuisé. Demandez-en davantage à votre administrateur."),
+            new(Guid.Parse("01a28f9b-8ab8-75eb-8bc0-e23df0f5ecfb"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "A cota mensal que sua organização lhe concedeu neste aplicativo foi esgotada. Solicite mais ao administrador da organização."),
+            new(Guid.Parse("01a28f9b-8aba-7b0c-bd3c-61424273582e"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Tashkilotingiz ushbu ilovada sizga ajratgan oylik limit tugadi. Qo'shimcha limit uchun tashkilot administratoriga murojaat qiling."),
+            new(Guid.Parse("01a28f9b-8abd-7100-8924-0505c53f328c"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Təşkilatınızın bu tətbiqdə sizə ayırdığı aylıq limit bitdi. Əlavə limit üçün təşkilat administratoruna müraciət edin.")
         ])
     ];
 

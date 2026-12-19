@@ -19,6 +19,7 @@ public sealed class LicenseCapacityEnforcer
     private readonly LicenseCapacityLockScope _lockScope;
     private readonly ICorrelationContextAccessor _correlationContextAccessor;
     private readonly IDateTimeService _dateTimeService;
+    private readonly LicenseExceededReporter _exceededReporter;
     private readonly ILogger<LicenseCapacityEnforcer> _logger;
 
     public LicenseCapacityEnforcer(
@@ -27,6 +28,7 @@ public sealed class LicenseCapacityEnforcer
         LicenseCapacityLockScope lockScope,
         ICorrelationContextAccessor correlationContextAccessor,
         IDateTimeService dateTimeService,
+        LicenseExceededReporter exceededReporter,
         ILogger<LicenseCapacityEnforcer> logger)
     {
         _registrations = registrations.ToList();
@@ -34,6 +36,7 @@ public sealed class LicenseCapacityEnforcer
         _lockScope = lockScope;
         _correlationContextAccessor = correlationContextAccessor;
         _dateTimeService = dateTimeService;
+        _exceededReporter = exceededReporter;
         _logger = logger;
     }
 
@@ -107,7 +110,14 @@ public sealed class LicenseCapacityEnforcer
 
         if (!statusResult.Allowed)
         {
-            throw new LicenseException(statusResult);
+            await _exceededReporter.ReportAsync(holderId, applicationId, statusResult, arriving.Count, entitlements.Enforced, cancellationToken);
+
+            if (entitlements.Enforced)
+            {
+                throw new LicenseException(statusResult);
+            }
+
+            return;
         }
 
         long dbUsed = 0;
@@ -123,6 +133,13 @@ public sealed class LicenseCapacityEnforcer
         var result = LicenseLimitEvaluator.Evaluate(featureCode, limit, used, arriving.Count);
 
         if (result.Allowed)
+        {
+            return;
+        }
+
+        await _exceededReporter.ReportAsync(holderId, applicationId, result, arriving.Count, entitlements.Enforced, cancellationToken);
+
+        if (!entitlements.Enforced)
         {
             return;
         }

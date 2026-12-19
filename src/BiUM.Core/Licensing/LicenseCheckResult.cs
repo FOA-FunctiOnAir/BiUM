@@ -7,6 +7,7 @@ public sealed class LicenseCheckResult
     public long Limit { get; init; }
     public long Used { get; init; }
     public string? MessageCode { get; init; }
+    public bool Observed { get; init; }
 
     public static LicenseCheckResult Allow(string? featureCode, long limit = 0, long used = 0)
     {
@@ -16,6 +17,19 @@ public sealed class LicenseCheckResult
             FeatureCode = featureCode,
             Limit = limit,
             Used = used
+        };
+    }
+
+    public static LicenseCheckResult Observe(LicenseCheckResult denied)
+    {
+        return new LicenseCheckResult
+        {
+            Allowed = true,
+            FeatureCode = denied.FeatureCode,
+            Limit = denied.Limit,
+            Used = denied.Used,
+            MessageCode = denied.MessageCode,
+            Observed = true
         };
     }
 

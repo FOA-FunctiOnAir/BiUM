@@ -32,6 +32,8 @@ public sealed class BoltEqualizeResult
 
     public int AppliedGroups { get; init; }
 
+    public int AppliedRows { get; init; }
+
     public long ClearedKeys { get; init; }
 
     public string? Error { get; init; }

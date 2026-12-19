@@ -10,7 +10,7 @@ namespace BiUM.Bolt.Database;
 
 public static class BoltEntityComparer
 {
-    private static readonly HashSet<string> IgnoredProperties =
+    internal static readonly HashSet<string> IgnoredProperties =
     [
         "CorrelationId",
         "Created",

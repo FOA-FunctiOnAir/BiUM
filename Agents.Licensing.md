@@ -11,21 +11,21 @@ BiUM gives every microservice the licence checks of the platform licensing syste
 | `LicenseQuotaPeriod` (`Monthly = 0`, `Daily = 1`) | Quota counter period. |
 | `CapacityExceededBehavior` (`Reject`, `MarkPending`) | What a capacity registration does when the limit is exceeded. |
 | `LicenseHolderType` (`Corporate`, `Individual`) | |
-| `HolderEntitlements` | `HolderId`, `HolderType`, `Status`, `StatusValidUntil` (UTC), `NextStatus`, `PackageIds`, `FlagFeatures`, `Limits` (`EntitlementLimit { FeatureCode, ApplicationId?, Quantity, Scope?, Period? }`, `Period` null = `Monthly`, already summed per feature/application; an application entry is the full limit for that application), `ApplicationPackages` (`EntitlementPackage { PackageId, ApplicationId }` — packages of application-scoped products, bought per application; default empty, old JSON without it still deserializes). `HolderEntitlements.Empty(holderId)`. |
-| `HolderEntitlementsExtensions` | `GetEffectiveStatus(utcNow)` (after `StatusValidUntil` the `NextStatus` — or the next step of Active → ReadOnly → Suspended → Passive — is effective), `FindLimitEntry` / `FindLimit(featureCode, applicationId)` (application entry, else general entry, else `null`), `GetLimit` (`FindLimit ?? 0`), `GetEffectiveQuotaScope(featureCode, applicationId, requestedScope)` (matched entry's `Scope` ?? requested), `HasPackage(packageId, applicationId)` (`PackageIds` contains it, or `ApplicationPackages` has the pair for that application — Gateway / Configuration / any package check must use this with the request application id instead of `PackageIds.Contains`), `HasFlagFeature`, `GetStatusDeniedMessageCode(status, writeOperation)`, `IsUnlimited(limit)` (`Quantity < 0` = unlimited). |
+| `HolderEntitlements` | `HolderId`, `HolderType`, `Status`, `StatusValidUntil` (UTC), `NextStatus`, `PackageIds`, `FlagFeatures`, `Limits` (`EntitlementLimit { FeatureCode, ApplicationId?, Quantity, Scope?, Period? }`, `Period` null = `Monthly`, already summed per feature/application; an application entry is the full limit for that application), `ApplicationPackages` (`EntitlementPackage { PackageId, ApplicationId }` — packages of application-scoped products, bought per application; default empty, old JSON without it still deserializes), `UserQuotas` (`LicenseUserQuota`, firm-defined per-user caps, §4a; only for corporate holders), `Enforced` (default `true`; `false` = observe mode, §2a). `HolderEntitlements.Empty(holderId)`. |
+| `HolderEntitlementsExtensions` | `GetEffectiveStatus(utcNow)` (after `StatusValidUntil` the `NextStatus` — or the next step of Active → ReadOnly → Suspended → Passive — is effective), `FindLimitEntry` / `FindLimit(featureCode, applicationId)` (application entry, else general entry, else `null`), `GetLimit` (`FindLimit ?? 0`), `GetEffectiveQuotaScope(featureCode, applicationId, requestedScope)` (matched entry's `Scope` ?? requested), `HasPackage(packageId, applicationId)` (`PackageIds` contains it, or `ApplicationPackages` has the pair for that application — Gateway / Configuration / any package check must use this with the request application id instead of `PackageIds.Contains`), `HasFlagFeature`, `FindUserQuota(featureCode, applicationId, userId, roleType)` (§4a), `GetStatusDeniedMessageCode(status, writeOperation)`, `IsUnlimited(limit)` (`Quantity < 0` = unlimited). |
 | `LicenseLimitEvaluator` | `Evaluate(featureCode, limit?, used, requested)` (`null` limit → `license_feature_required`, over limit → `license_limit_exceeded`), `EvaluateStatus(featureCode, status, writeOperation)`. |
 | `LicensePackageContent` / `LicensePackageResource` | Package → screens (`ResourceId`) and optional actions (`ActionId` null = whole screen). |
-| `LicenseCheckResult` | `Allowed`, `FeatureCode`, `Limit`, `Used`, `MessageCode`; `Allow(...)` / `Deny(...)`. |
-| `ILicenseService` | `GetEntitlementsAsync`, `GetPackageContentsAsync`, `CheckCapacityAsync`, `CheckQuotaAsync`, `ConsumeQuotaAsync`, `HasFeatureAsync`, `InvalidateAsync`. |
+| `LicenseCheckResult` | `Allowed`, `FeatureCode`, `Limit`, `Used`, `MessageCode`, `Observed`; `Allow(...)` / `Deny(...)` / `Observe(denied)` (allowed copy of a denial with `Observed = true`, §2a). |
+| `ILicenseService` | `GetEntitlementsAsync`, `GetPackageContentsAsync`, `CheckCapacityAsync`, `CheckQuotaAsync`, `ConsumeQuotaAsync`, `ReportExceededAsync(holderId, applicationId, result, requested, enforced)`, `HasFeatureAsync`, `InvalidateAsync`. |
 | `LicenseException(LicenseCheckResult)` | Thrown by the capacity check; mapped to HTTP 402 (§5). |
 | `[LicenseQuota(featureCode, scope)] { Amount = 1 }` | Endpoint quota (§4). |
 | `ILicensePendingEntity { bool LicensePending }` | Required for `MarkPending`. |
 | `LicenseUsageDto { FeatureCode, Used }` | `GET /api/base/License/GetUsage`. |
-| `LicenseMessageCodes` | `license_limit_exceeded`, `license_feature_required`, `license_read_only`, `license_suspended`, `license_passive`, `license_usage_access_denied`. Translations are seeded by BiUM in every ms (`LicenseTranslationSeedData`, an `IBiUMTranslationSeedSource`). |
+| `LicenseMessageCodes` | `license_limit_exceeded`, `license_feature_required`, `license_read_only`, `license_suspended`, `license_passive`, `license_usage_access_denied`, `license_user_quota_exceeded` (§4a). Translations are seeded by BiUM in every ms (`LicenseTranslationSeedData`, an `IBiUMTranslationSeedSource`). |
 | `LicenseCacheKeys` | Redis keys, TTLs and quota key/expiry (§2, §4). |
 | `LicenseCheckSuppressionScope` | `using (LicenseCheckSuppressionScope.Begin())` skips capacity checks (admin tools, backfills). Capacity checks are also skipped while `EntityEventSuppressionScope` is active (seed, Bolt equalize). |
 
-Feature codes are not BiUM constants; each ms keeps its own `LicenseCodes` class.
+Feature codes are not BiUM constants; each ms keeps its own `LicenseCodes` class. Exception: `LicenseFeatureCodes.ApplicationUser` (`APPDEV_APP_USER`, monthly active users per application, counted by Authentication and read by Subscription).
 
 Holder resolution: `CorrelationContext.TenantId`. `Guid.Empty` and the System tenant (`Ids.Customer.System.Id`) are exempt from capacity and quota checks (`LicenseService.IsExemptHolder`).
 
@@ -37,6 +37,13 @@ Holder resolution: `CorrelationContext.TenantId`. `Guid.Empty` and the System te
 - Status is evaluated at read time with `GetEffectiveStatus(IDateTimeService.Now)`, so time-based transitions do not depend on TTLs.
 - When entitlements cannot be read (Subscription down, Redis down and HTTP failing) capacity and quota checks **fail open** (allowed + warning log). `GetEntitlementsAsync` then returns `HolderEntitlements.Empty(holderId)` without caching it.
 - Without Redis (`RedisOptions:Default:Enable` false) entitlements come from HTTP + memory only, and quotas cannot be counted (allowed + warning).
+
+## 2a. Observe mode and exceedance reports
+
+- Subscription fills `HolderEntitlements.Enforced` from its environment-local `LICENSE_SETTING.ENFORCE_LIMITS` (`[BoltLocal]`; prod `false` until enforcement starts, dev `true`).
+- `Enforced == false`: nothing is blocked. `LicenseService` returns `LicenseCheckResult.Observe(denied)` for capacity, quota (check and consume) and status denials, `HasFeatureAsync` returns `true` for a missing feature (when the holder has a subscription), and `LicenseCapacityEnforcer` neither throws nor marks rows pending. Gateway (`GatewayAuthorizationDecision.Observed`) and the Configuration menu licence filter follow the same flag.
+- Every denial (enforced or observed) is reported by `LicenseExceededReporter` (scoped): warning log + `LicenseLimitExceededEvent` (exchange `subscription`, not broadcast) published fire-and-forget, throttled to one event per holder / feature / application / hour with Redis `AddIfNotExistsAsync(LicenseCacheKeys.ExceededReport(...))` (`bium:license-exceeded:{holder}:{feature}:{app|-}:{yyyyMMddHH}`, 2 h). Without Redis every denial is published. `ILicenseService.ReportExceededAsync` exposes the same path for ms-specific checks (Authentication app users).
+- Subscription consumes the event into `LICENSE_EXCEEDED` (one row per holder / feature / application / month, `MaxUsed`, `ReportCount`) for the holders list "Exceeded" column and the holder detail.
 
 ## 3. Capacity (`AddLicenseCapacity<TEntity>`)
 
@@ -61,7 +68,17 @@ services.AddLicenseCapacity<Meter>(LicenseCodes.EnergyMeter, m => m.Active, m =>
 - Effective scope = the matched entry's `Scope` (written by Subscription from `LicenseAddon.QuotaScope`) ?? the `[LicenseQuota]` / call scope; the counter key is built from the effective scope. E.g. entry `Scope = Holder` → one firm-wide counter even if the endpoint says `UserApplication`; entry `Scope = User` → per-user counters.
 - `CheckQuotaAsync`: status gate (ReadOnly also rejects, Suspended / Passive reject) + `counter + amount <= limit`. `ConsumeQuotaAsync`: status gate, then increments and returns `Used` = new counter value (`Allowed` false when the new value exceeds the limit).
 - `LicenseQuotaActionFilter` (global MVC filter): for actions / controllers with `[LicenseQuota]` it checks every attribute before the action (not allowed → HTTP 402 result, action does not run) and consumes after the action only when the result is an `ObjectResult` carrying a successful `ApiResponse` with status < 400. Variable amounts (tokens) call `ConsumeQuotaAsync` directly.
-- Counters are state, not cache: Subscription must add `services.AddBoltCacheKeep("biapp:subscription:quota:*")` if Bolt cache cleanup runs there.
+- Counters are state, not cache: Subscription must add `services.AddBoltCacheKeep("biapp:subscription:quota:*")` and `services.AddBoltCacheKeep(LicenseCacheKeys.UserQuotaPrefix + "*")` for the §4a user counters if Bolt cache cleanup runs there.
+
+## 4a. Firm-defined user quotas (`LicenseUserQuota`)
+
+A corporate holder can cap how much of its own quota pool a user may use in one application (Subscription table `LICENSE_USER_QUOTA`, screens "Kullanıcı Kotaları"). The pool stays the holder's (`context.TenantId`); the rules only add a second limit inside it.
+
+- `LicenseUserQuota { FeatureCode, ApplicationId, TargetType (User | RoleType), TargetId, Limit, Shared }` in `HolderEntitlements.UserQuotas`. `TargetId` = user id or the ROLE.TYPE parameter value (`UserContext.RoleType`). `Shared` only for `RoleType`: `true` = one pool for everyone with that role type, `false` = the limit applies to each of them.
+- Match (`FindUserQuota`): rules of the request application and feature; the user's own rule wins, else the rule of the user's role type, else none (the user uses the firm pool without a personal cap). Monthly, no carry-over; raising a rule's limit takes effect immediately because counters are not reset.
+- Counters (monthly, same expiry as quotas): `biapp:subscription:quota-user:{featureCode}:{holderId}:{applicationId}:u:{userId}:{yyyyMM}` and `…:r:{roleType}:{yyyyMM}` (`LicenseCacheKeys.UserQuotaUser` / `UserQuotaRoleType`, report scan pattern `UserQuotaHolderPattern`). `ConsumeQuotaAsync` increments both for every corporate holder with a user and application (whether or not a rule exists, so the usage report also lists users without a rule); individual holders are not counted.
+- `CheckQuotaAsync`: pool check first (pool denial wins); then the rule's counter (`Shared` role rule → role-type counter, otherwise the user counter). Denial = `license_user_quota_exceeded`. When both allow, the result with less remaining room is returned (so `Limit - Used` budgets such as BiBilen `GetRunBudgetAsync` respect the user cap). `ConsumeQuotaAsync` returns the user-quota denial when the new user / role-type total exceeds the rule.
+- Rules are the firm's own policy: they are applied even when `Enforced` is `false` (observe mode) and are not reported as exceedances.
 
 ## 5. HTTP 402 mapping
 
@@ -81,6 +98,7 @@ Events live in `BiUM.Core.MessageBroker.Events` (MemoryPack, `BaseEvent`) and us
 | `LicenseChangedEvent` | subscription | `HolderId` |
 | `LicenseStatusChangedEvent` | subscription | `HolderId`, `Status`, `StatusValidUntil`, `NextStatus` |
 | `LicenseCatalogChangedEvent` | subscription | — |
+| `LicenseLimitExceededEvent` (not broadcast, consumed by Subscription) | subscription | `HolderId`, `FeatureCode`, `ApplicationId?`, `Limit`, `Used`, `Requested`, `MessageCode?`, `Enforced`, `OccurredAt` |
 | `InvoiceRequestedEvent` (+ `InvoiceRequestedLine`) | subscription | `OrderId`, `HolderId`, `HolderType`, `ExchangeRate`, `SubtotalTry`, `VatTotalTry`, `TotalTry`, `PaidAt`, `Lines { Description, Quantity, UnitPriceTry, VatRate, TotalTry }` |
 | `UserSessionStartedEvent` | authentication | `UserId`, `TenantId`, `ApplicationId` |
 | `ResourceServiceMapChangedEvent` | configuration | `ResourceId` |
@@ -95,7 +113,7 @@ Events live in `BiUM.Core.MessageBroker.Events` (MemoryPack, `BaseEvent`) and us
 
 ## 9. Files
 
-- Core: `src/BiUM.Core/Licensing/*`, `src/BiUM.Core/MessageBroker/Events/{License*,UserSessionStarted,ResourceServiceMapChanged,AuthorizationCacheChanged,InvoiceRequested*}Event.cs`, `EventAttribute.Broadcast`, `IRedisClient.IncrementAsync(key, amount, …)`.
+- Core: `src/BiUM.Core/Licensing/*`, `src/BiUM.Core/MessageBroker/Events/{License*,LicenseLimitExceeded,UserSessionStarted,ResourceServiceMapChanged,AuthorizationCacheChanged,InvoiceRequested*}Event.cs`, `EventAttribute.Broadcast`, `IRedisClient.IncrementAsync(key, amount, …)`.
 - Infrastructure: `Common/Licensing/LicenseApiResponse.cs`, `Extensions/ExceptionExtensions.cs` (402), `ApplicationExtensions.App.cs` (handler branch), `RedisClient` / `RedisScripts.IncrementByWithExpiryScript`, `RabbitMQClient` (broadcast publish / consume, all-handler dispatch).
 - Specialized: `Services/Licensing/*`, `Common/API/License{Controller,QuotaActionFilter,ExceptionFilter,ApiResults}.cs`, `Interceptors/EntitySaveChangesInterceptor.cs` (capacity hook).
 - Tests: `tests/BiUM.Tests/Licensing/*`.

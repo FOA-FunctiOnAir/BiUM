@@ -67,7 +67,9 @@ public sealed class LicenseServiceQuotaTests
 
         dateTime.Setup(d => d.Now).Returns(Now);
 
-        var service = new LicenseService(store, accessor, dateTime.Object, provider, NullLogger<LicenseService>.Instance, redis.Object);
+        var reporter = new LicenseExceededReporter(provider, dateTime.Object, NullLogger<LicenseExceededReporter>.Instance);
+
+        var service = new LicenseService(store, accessor, dateTime.Object, provider, NullLogger<LicenseService>.Instance, reporter, redis.Object);
 
         return new Fixture(service, redis, source, store, holderId, applicationId, userId);
     }
@@ -86,6 +88,29 @@ public sealed class LicenseServiceQuotaTests
         result.MessageCode.Should().Be(LicenseMessageCodes.LimitExceeded);
         result.Limit.Should().Be(100);
         result.Used.Should().Be(100);
+    }
+
+    [Fact]
+    public async Task Check_allows_and_marks_observed_when_enforcement_is_off()
+    {
+        var fixture = Create(LicenseStatus.Active, new EntitlementLimit { FeatureCode = Code, Quantity = 100 });
+        var key = LicenseCacheKeys.Quota(Code, LicenseScope.UserApplication, fixture.HolderId, fixture.ApplicationId, fixture.UserId, Now);
+
+        fixture.Source.Entitlements[fixture.HolderId] = new HolderEntitlements
+        {
+            HolderId = fixture.HolderId,
+            Status = LicenseStatus.Active,
+            Limits = [new EntitlementLimit { FeatureCode = Code, Quantity = 100 }],
+            Enforced = false
+        };
+
+        fixture.Redis.Setup(r => r.GetRawAsync(key)).ReturnsAsync("100");
+
+        var result = await fixture.Service.CheckQuotaAsync(Code, 1, LicenseScope.UserApplication, CancellationToken.None);
+
+        result.Allowed.Should().BeTrue();
+        result.Observed.Should().BeTrue();
+        result.MessageCode.Should().Be(LicenseMessageCodes.LimitExceeded);
     }
 
     [Fact]

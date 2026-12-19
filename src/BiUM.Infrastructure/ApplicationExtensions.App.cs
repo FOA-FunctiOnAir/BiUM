@@ -132,14 +132,7 @@ public static partial class ApplicationExtensions
 
                     await context.Response.WriteAsJsonAsync(response, jsonSerializerOptions, context.RequestAborted);
 
-                    if (exception is OperationCanceledException)
-                    {
-                        logger.LogWarning(exception, UnhandledExceptionOccurred);
-                    }
-                    else
-                    {
-                        logger.LogError(exception, UnhandledExceptionOccurred);
-                    }
+                    logger.Log(UnhandledExceptionLogging.LevelFor(exception), exception, UnhandledExceptionOccurred);
                 }
             }));
 

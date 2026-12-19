@@ -15,6 +15,7 @@ public static class LicenseServiceCollectionExtensions
 
         services.TryAddSingleton<LicenseEntitlementStore>();
         services.TryAddScoped<ILicenseEntitlementSource, HttpLicenseEntitlementSource>();
+        services.TryAddScoped<LicenseExceededReporter>();
         services.TryAddScoped<ILicenseService, LicenseService>();
         services.TryAddScoped<ILicenseUsageService, LicenseUsageService>();
         services.TryAddScoped<LicenseCapacityLockScope>();

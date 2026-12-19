@@ -345,7 +345,7 @@ public sealed class BoltTests
     };
 
     [Fact]
-    public async Task Pending_transactions_skip_last_and_follow_created_sort_order()
+    public async Task Pending_transactions_skip_last_and_follow_created_time_sort_order()
     {
         await using var context = CreateContext();
 
@@ -363,8 +363,8 @@ public sealed class BoltTests
         var pending = await BoltTransactionQueries.Pending(context.BoltTransactions.AsNoTracking(), last).ToListAsync();
         var all = await BoltTransactionQueries.Pending(context.BoltTransactions.AsNoTracking(), null).ToListAsync();
 
-        pending.Select(x => x.Id).Should().Equal(later.Id, sameSecond.Id, nextDay.Id);
-        all.Select(x => x.Id).Should().Equal(last.Id, later.Id, sameSecond.Id, earlier.Id, nextDay.Id);
+        pending.Select(x => x.Id).Should().Equal(later.Id, nextDay.Id);
+        all.Select(x => x.Id).Should().Equal(earlier.Id, sameSecond.Id, last.Id, later.Id, nextDay.Id);
     }
 
     private static BoltTransaction NewTransaction(DateOnly created, TimeOnly createdTime, int sortOrder) => new()

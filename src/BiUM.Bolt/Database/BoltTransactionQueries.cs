@@ -1,5 +1,4 @@
 using BiUM.Bolt.Database.Entities;
-using System;
 using System.Linq;
 
 namespace BiUM.Bolt.Database;
@@ -12,16 +11,20 @@ internal static class BoltTransactionQueries
         {
             var lastId = lastTransaction.Id;
             var lastCreated = lastTransaction.Created;
-            var lastCreatedTime = new TimeOnly(lastTransaction.CreatedTime.Hour, lastTransaction.CreatedTime.Minute, lastTransaction.CreatedTime.Second);
+            var lastCreatedTime = lastTransaction.CreatedTime;
+            var lastSortOrder = lastTransaction.SortOrder;
 
             transactions = transactions.Where(x =>
                 x.Id != lastId &&
-                (x.Created > lastCreated || (x.Created == lastCreated && x.CreatedTime > lastCreatedTime)));
+                (x.Created > lastCreated ||
+                 (x.Created == lastCreated && (x.CreatedTime > lastCreatedTime ||
+                                               (x.CreatedTime == lastCreatedTime && x.SortOrder >= lastSortOrder)))));
         }
 
         return transactions
             .OrderBy(x => x.Created)
+            .ThenBy(x => x.CreatedTime)
             .ThenBy(x => x.SortOrder)
-            .ThenBy(x => x.CreatedTime);
+            .ThenBy(x => x.Id);
     }
 }

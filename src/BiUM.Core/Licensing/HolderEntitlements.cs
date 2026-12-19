@@ -14,6 +14,8 @@ public sealed class HolderEntitlements
     public IReadOnlyList<string> FlagFeatures { get; init; } = [];
     public IReadOnlyList<EntitlementLimit> Limits { get; init; } = [];
     public IReadOnlyList<EntitlementPackage> ApplicationPackages { get; init; } = [];
+    public IReadOnlyList<LicenseUserQuota> UserQuotas { get; init; } = [];
+    public bool Enforced { get; init; } = true;
 
     public static HolderEntitlements Empty(Guid holderId)
     {

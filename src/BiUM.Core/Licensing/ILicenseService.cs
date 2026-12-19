@@ -17,6 +17,8 @@ public interface ILicenseService
 
     Task<LicenseCheckResult> ConsumeQuotaAsync(string featureCode, long amount, LicenseScope scope, CancellationToken cancellationToken);
 
+    Task ReportExceededAsync(Guid holderId, Guid? applicationId, LicenseCheckResult result, long requested, bool enforced, CancellationToken cancellationToken);
+
     Task<bool> HasFeatureAsync(string featureCode, CancellationToken cancellationToken);
 
     Task InvalidateAsync(Guid holderId, CancellationToken cancellationToken);

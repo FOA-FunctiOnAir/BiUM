@@ -8,8 +8,9 @@ namespace BiUM.Specialized.Services.DynamicApi;
 public sealed class DynamicApiExecutionContext : IDynamicApiExecutionContext, IDynamicApiRuntimeInternals
 {
     private readonly Guid _dynamicApiId;
-    private readonly string _connectionString;
     private readonly string _databaseType;
+    private readonly bool _isReadOnlyRequest;
+    private readonly int _commandTimeoutSeconds;
 
     public DynamicApiExecutionContext(
         IDbContext db,
@@ -22,8 +23,9 @@ public sealed class DynamicApiExecutionContext : IDynamicApiExecutionContext, ID
         IDynamicApiCache cache,
         IDynamicApiMemoryCache memoryCache,
         IDynamicApiEvents events,
-        string connectionString,
-        string databaseType)
+        string databaseType,
+        bool isReadOnlyRequest = false,
+        int commandTimeoutSeconds = 300)
     {
         Db = db;
         Parameters = parameters;
@@ -35,8 +37,9 @@ public sealed class DynamicApiExecutionContext : IDynamicApiExecutionContext, ID
         Cache = cache;
         MemoryCache = memoryCache;
         Events = events;
-        _connectionString = connectionString;
         _databaseType = databaseType;
+        _isReadOnlyRequest = isReadOnlyRequest;
+        _commandTimeoutSeconds = commandTimeoutSeconds;
     }
 
     public IDbContext Db { get; }
@@ -59,13 +62,13 @@ public sealed class DynamicApiExecutionContext : IDynamicApiExecutionContext, ID
 
     Guid IDynamicApiRuntimeInternals.DynamicApiId => _dynamicApiId;
 
-    string IDynamicApiRuntimeInternals.ConnectionString => _connectionString;
-
     string IDynamicApiRuntimeInternals.DatabaseType => _databaseType;
 
-    internal Guid DynamicApiId => _dynamicApiId;
+    bool IDynamicApiRuntimeInternals.IsReadOnlyRequest => _isReadOnlyRequest;
 
-    internal string ConnectionString => _connectionString;
+    int IDynamicApiRuntimeInternals.CommandTimeoutSeconds => _commandTimeoutSeconds;
+
+    internal Guid DynamicApiId => _dynamicApiId;
 
     internal string DatabaseType => _databaseType;
 }

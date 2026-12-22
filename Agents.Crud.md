@@ -52,6 +52,7 @@ Hata kodu (yetki yok): `crud_definition_access_denied`.
 
 - Tanım yayınında DDL, `SaveCrudServicesAsync` ile API kaydı, versiyonlama.
 - `code` → şema/tablo, SQL ile CRUD; insert’te satır `TENANT_ID` = `CorrelationContext.TenantId`.
+- **Tarih/saat (`Ids.DataType.DateTime`)**: PostgreSQL kolonu `timestamp with time zone` açılır (MSSQL `datetime2(7)`, değer UTC). Yayın diff'inde (`GenerateDiffPgSql`) mevcut `timestamp without time zone` kolonlar `USING col AT TIME ZONE 'UTC'` ile `timestamptz`'e çevrilir (eski değerler UTC kabul edilir). Gelen değer (`NormalizeValue`, kayıt ve filtre) `InvariantCulture` ile ayrıştırılır: `Z` / ofsetli değer an olarak UTC'ye çevrilir, ofsetsiz değer UTC sayılır; sonuç `Kind = Utc`. Okumada `timestamp*` / `datetime*` kolonlarından gelen `Kind = Unspecified` değerler `Utc` işaretlenir, JSON `…Z` olur. `DateOnly` kolona saatli bir an (`…Z`) gelirse gün kullanıcı saat diliminde (yoksa `Europe/Istanbul`) alınır; ekran `YYYY-MM-DD` göndermelidir.
 - Kısmen telafi (compensation) ve `C_STATUS` ile uyumlu okuma/yazma (ilgili bayraklar açıksa).
 - **`SaveAsync`**, **`DeleteAsync`**, **`GetListAsync`**, **`SavePartialAsync`**: yayınlanmış versiyon yoksa exception yerine `ApiResponse` / `PaginatedApiResponse` ile **`crud_not_published`** döner (`TryGetPublishedVersionAsync`).
 - **`SavePartialAsync`**: partial kod tanımda yoksa **`crud_partial_not_found`**.

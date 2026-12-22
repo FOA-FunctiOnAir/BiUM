@@ -9,12 +9,13 @@ namespace BiUM.Tests.DynamicApi;
 public class DynamicApiContextSurfaceTests
 {
     [Fact]
-    public void Execution_context_does_not_expose_connection_string_on_public_interface()
+    public void Execution_context_does_not_expose_connection_string()
     {
         var ctx = DynamicApiExecutionContextTestHelper.Create(Mock.Of<BiUM.Specialized.Database.IDbContext>());
 
         ctx.Should().BeAssignableTo<IDynamicApiExecutionContext>();
-        typeof(IDynamicApiExecutionContext).GetProperty(nameof(DynamicApiExecutionContext.ConnectionString)).Should().BeNull();
+        typeof(IDynamicApiExecutionContext).GetProperty("ConnectionString").Should().BeNull();
+        typeof(DynamicApiExecutionContext).GetProperty("ConnectionString").Should().BeNull();
         typeof(IDynamicApiExecutionContext).GetProperty(nameof(DynamicApiExecutionContext.DatabaseType)).Should().BeNull();
     }
 

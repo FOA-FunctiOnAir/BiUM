@@ -18,6 +18,7 @@ public static partial class BoltDatabaseExtensions
         where TDbContext : DbContext
     {
         var databaseType = configuration.GetDatabaseType();
+        var migrationsAssembly = new Lazy<string?>(() => EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, BoltMigrations.AssemblySuffix));
 
         if (databaseType == DatabaseTypes.PostgreSQL)
         {
@@ -30,7 +31,7 @@ public static partial class BoltDatabaseExtensions
                     npgsqlConnectionString,
                     npgsqlOptions =>
                     {
-                        var boltMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, BoltMigrations.AssemblySuffix);
+                        var boltMigrationsAssembly = migrationsAssembly.Value;
 
                         if (boltMigrationsAssembly is not null)
                         {
@@ -54,7 +55,7 @@ public static partial class BoltDatabaseExtensions
                         DatabaseConnectionStrings.GetApplicationName(configuration, ".Bolt")),
                     sql =>
                     {
-                        var boltMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration, BoltMigrations.AssemblySuffix);
+                        var boltMigrationsAssembly = migrationsAssembly.Value;
 
                         if (boltMigrationsAssembly is not null)
                         {

@@ -19,7 +19,9 @@ public static class DatabaseConfigurationExtensions
 
     public static string GetDatabaseType(this IConfiguration configuration, string name = DatabaseOptions.DefaultKey)
     {
-        return configuration.GetDatabaseOptions(name).Type;
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        return configuration[ConfigurationPath.Combine(DatabaseOptions.Name, name, nameof(DatabaseOptions.Type))] ?? DatabaseTypes.PostgreSQL;
     }
 
     public static string GetRequiredDatabaseConnectionString(this IConfiguration configuration, string name = DatabaseOptions.DefaultKey)

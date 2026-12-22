@@ -56,7 +56,6 @@ public class HttpClientService : IHttpClientsService
     private static readonly TimeSpan Timeout = new(0, 5, 0);
     private static readonly TimeSpan ServiceInfoL1CacheTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan ServiceInfoL2CacheTtl = TimeSpan.FromDays(1);
-    private static readonly ConcurrentDictionary<string, string> _urlClientKeyCache = new();
     // H-5: SemaphoreSlim sliding expiry — entries evicted after 30 min idle instead of accumulating forever.
     private static readonly TimeSpan ServiceInfoLockSlide = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan ServiceInfoLockWait = TimeSpan.FromSeconds(10);
@@ -385,11 +384,11 @@ public class HttpClientService : IHttpClientsService
 
             finalUrl = AppendParametersAsQueryString(url, parameters);
 
-            var request = CreateRequestMessage(httpMethod, finalUrl);
+            using var request = CreateRequestMessage(httpMethod, finalUrl);
 
             TryAddCorrelationContext(request);
 
-            var response = await httpClient.SendAsync(request, cancellationToken);
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
             elapsed = Stopwatch.GetElapsedTime(startTimestamp);
 
@@ -455,11 +454,11 @@ public class HttpClientService : IHttpClientsService
 
             finalUrl = AppendParametersAsQueryString(url, parameters);
 
-            var request = CreateRequestMessage(httpMethod, finalUrl);
+            using var request = CreateRequestMessage(httpMethod, finalUrl);
 
             TryAddCorrelationContext(request);
 
-            var response = await httpClient.SendAsync(request, cancellationToken);
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
             elapsed = Stopwatch.GetElapsedTime(startTimestamp);
 
@@ -525,11 +524,11 @@ public class HttpClientService : IHttpClientsService
 
             finalUrl = AppendParametersAsQueryString(url, parameters);
 
-            var request = CreateRequestMessage(httpMethod, finalUrl);
+            using var request = CreateRequestMessage(httpMethod, finalUrl);
 
             TryAddCorrelationContext(request);
 
-            var response = await httpClient.SendAsync(request, cancellationToken);
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
             elapsed = Stopwatch.GetElapsedTime(startTimestamp);
 
@@ -587,13 +586,13 @@ public class HttpClientService : IHttpClientsService
 
             var httpClient = GetHttpClient(url);
 
-            var request = CreateRequestMessage(httpMethod, url);
+            using var request = CreateRequestMessage(httpMethod, url);
 
             request.Content = JsonContent.Create(parameters, JsonMediaTypeHeaderValue, _jsonSerializerOptions);
 
             TryAddCorrelationContext(request);
 
-            var response = await httpClient.SendAsync(request, cancellationToken);
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
             elapsed = Stopwatch.GetElapsedTime(startTimestamp);
 
@@ -652,13 +651,13 @@ public class HttpClientService : IHttpClientsService
 
             var httpClient = GetHttpClient(url);
 
-            var request = CreateRequestMessage(httpMethod, url);
+            using var request = CreateRequestMessage(httpMethod, url);
 
             request.Content = JsonContent.Create(parameters, JsonMediaTypeHeaderValue, _jsonSerializerOptions);
 
             TryAddCorrelationContext(request);
 
-            var response = await httpClient.SendAsync(request, cancellationToken);
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
             elapsed = Stopwatch.GetElapsedTime(startTimestamp);
 
@@ -775,6 +774,8 @@ public class HttpClientService : IHttpClientsService
                     : await ExecuteInternalCallAsync(service, parameters, targetRootPath, targetMicroserviceId, cancellationToken);
 
             elapsed = Stopwatch.GetElapsedTime(startTimestamp);
+
+            using var disposableResponse = response;
 
             finalUrl = rFinalUrl;
             httpMethod = rHttpMethod;
@@ -900,7 +901,7 @@ public class HttpClientService : IHttpClientsService
 
         var httpClient = GetHttpClient(service);
 
-        var response = await httpClient.SendAsync(request, cancellationToken);
+        var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
         return (finalUrl, httpMethod, response);
     }
@@ -960,14 +961,14 @@ public class HttpClientService : IHttpClientsService
 
         var httpClient = GetHttpClient(finalUrl);
 
-        var response = await httpClient.SendAsync(request, cancellationToken);
+        var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
         return (finalUrl, httpMethod, response);
     }
 
     private HttpClient GetHttpClient(ServiceDto service)
     {
-        var httpClient = _httpClientFactory.CreateClient(service.Id.ToString());
+        var httpClient = _httpClientFactory.CreateClient($"ms:{service.MicroserviceId}");
 
         var timeout = service.TimeoutMs.HasValue && service.TimeoutMs.Value > 0
             ? TimeSpan.FromMilliseconds(service.TimeoutMs.Value)
@@ -980,20 +981,8 @@ public class HttpClientService : IHttpClientsService
 
     private HttpClient GetHttpClient(string url)
     {
-        var qi = url.IndexOf('?');
-        var baseUrl = qi >= 0 ? url[..qi] : url;
-
-        var key = _urlClientKeyCache.GetOrAdd(baseUrl, static u =>
-        {
-            var uri = new Uri(u);
-            var serviceKey = uri.AbsolutePath.Split('/').FirstOrDefault(p => p != "api");
-
-            return string.IsNullOrEmpty(serviceKey)
-                ? $"{uri.Host}:{uri.Port}"
-                : $"{uri.Host}:{uri.Port}/{serviceKey}";
-        });
-
-        var httpClient = _httpClientFactory.CreateClient(key);
+        var uri = new Uri(url);
+        var httpClient = _httpClientFactory.CreateClient($"{uri.Host}:{uri.Port}");
 
         httpClient.Timeout = Timeout;
 
@@ -1066,11 +1055,11 @@ public class HttpClientService : IHttpClientsService
 
         var parameters = AddSearchAndPagination(new([new("Id", microserviceId.ToString())]));
         var finalUrl = AppendParametersAsQueryString(_httpClientOptions.GetFullUrl(getMicroserviceUrl), parameters);
-        var request = CreateRequestMessage(HttpMethod.Get, finalUrl);
+        using var request = CreateRequestMessage(HttpMethod.Get, finalUrl);
 
         TryAddCorrelationContext(request);
 
-        var response = await GetHttpClient(finalUrl).SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await GetHttpClient(finalUrl).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
 
         var result = await TryDeserializeApiResponse<MicroserviceDto>(
             response,
@@ -1226,7 +1215,7 @@ public class HttpClientService : IHttpClientsService
 
                 finalUrl = AppendParametersAsQueryString(_httpClientOptions.GetFullUrl(getServiceUrl), parameters);
 
-                var request = CreateRequestMessage(httpMethod, finalUrl);
+                using var request = CreateRequestMessage(httpMethod, finalUrl);
 
                 TryAddCorrelationContext(request);
 
@@ -1236,7 +1225,7 @@ public class HttpClientService : IHttpClientsService
 
                 requestTimeout.CancelAfter(ServiceInfoRequestTimeout);
 
-                var response = await httpClient.SendAsync(request, requestTimeout.Token).ConfigureAwait(false);
+                using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token).ConfigureAwait(false);
 
                 elapsed = Stopwatch.GetElapsedTime(startTimestamp);
 
@@ -1606,12 +1595,12 @@ public class HttpClientService : IHttpClientsService
                 requestContent.Add(new KeyValuePair<string, string>("client_secret", authInfo.ClientSecret));
             }
 
-            var request = new HttpRequestMessage(HttpMethod.Post, authInfo.TokenUrl)
+            using var request = new HttpRequestMessage(HttpMethod.Post, authInfo.TokenUrl)
             {
                 Content = new FormUrlEncodedContent(requestContent)
             };
 
-            var response = await httpClient.SendAsync(request, cancellationToken);
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -1682,12 +1671,12 @@ public class HttpClientService : IHttpClientsService
                 requestContent.Add(new KeyValuePair<string, string>("scope", authInfo.Scope));
             }
 
-            var request = new HttpRequestMessage(HttpMethod.Post, authInfo.TokenUrl)
+            using var request = new HttpRequestMessage(HttpMethod.Post, authInfo.TokenUrl)
             {
                 Content = new FormUrlEncodedContent(requestContent)
             };
 
-            var response = await httpClient.SendAsync(request, cancellationToken);
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -2118,12 +2107,12 @@ public class HttpClientService : IHttpClientsService
         ApiResponse result,
         Guid? serviceId = null)
     {
-        if (!elapsed.HasValue || httpResponse is null || !httpResponse.IsSuccessStatusCode || !result.Success)
+        if (!elapsed.HasValue || httpResponse is null || !httpResponse.IsSuccessStatusCode || !result.Success || !_logger.IsEnabled(LogLevel.Debug))
         {
             return;
         }
 
-        _logger.LogInformation(
+        _logger.LogDebug(
             "HttpClient {Operation} {Method} {Url} completed in {ElapsedMs}ms ServiceId={ServiceId}",
             operation,
             method?.Method ?? "-",

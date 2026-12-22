@@ -6,6 +6,8 @@ namespace BiUM.Core.Common.Utils;
 
 public static class UserTimeZone
 {
+    public const string DefaultTimeZoneId = "Europe/Istanbul";
+
     private static readonly ConcurrentDictionary<string, TimeZoneInfo?> Cache = new(StringComparer.OrdinalIgnoreCase);
 
     private static ICorrelationContextAccessor? _accessor;

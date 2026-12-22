@@ -7,6 +7,7 @@ using BiUM.Specialized.Services.DynamicApi;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Concurrent;
 using System.Reflection;
@@ -29,20 +30,10 @@ public sealed class CompensatableApiActionFilter : IAsyncActionFilter
     internal const string PendingFinalizeEventKey = "BiUM.Compensation.PendingFinalizeEvent";
 
     private readonly ICorrelationContextAccessor _correlationContextAccessor;
-    private readonly ICrudService _crudService;
-    private readonly IDynamicApiService _dynamicApiService;
-    private readonly ICompensationService _compensationService;
 
-    public CompensatableApiActionFilter(
-        ICorrelationContextAccessor correlationContextAccessor,
-        ICrudService crudService,
-        IDynamicApiService dynamicApiService,
-        ICompensationService compensationService)
+    public CompensatableApiActionFilter(ICorrelationContextAccessor correlationContextAccessor)
     {
         _correlationContextAccessor = correlationContextAccessor;
-        _crudService = crudService;
-        _dynamicApiService = dynamicApiService;
-        _compensationService = compensationService;
     }
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
@@ -85,7 +76,7 @@ public sealed class CompensatableApiActionFilter : IAsyncActionFilter
 
             if (!string.IsNullOrEmpty(code))
             {
-                var compensatible = await _crudService.IsCrudMutationCompensatibleByCodeAsync(code, context.HttpContext.RequestAborted);
+                var compensatible = await context.HttpContext.RequestServices.GetRequiredService<ICrudService>().IsCrudMutationCompensatibleByCodeAsync(code, context.HttpContext.RequestAborted);
 
                 if (compensatible && incomingWasEmpty && ctx is not null)
                 {
@@ -104,7 +95,7 @@ public sealed class CompensatableApiActionFilter : IAsyncActionFilter
 
             if (!string.IsNullOrEmpty(code))
             {
-                var compensatible = await _dynamicApiService.IsDynamicApiMutationCompensatibleByCodeAsync(code, context.HttpContext.RequestAborted);
+                var compensatible = await context.HttpContext.RequestServices.GetRequiredService<IDynamicApiService>().IsDynamicApiMutationCompensatibleByCodeAsync(code, context.HttpContext.RequestAborted);
 
                 if (compensatible && incomingWasEmpty && ctx is not null)
                 {
@@ -183,13 +174,15 @@ public sealed class CompensatableApiActionFilter : IAsyncActionFilter
             return;
         }
 
+        var compensationService = context.HttpContext.RequestServices.GetRequiredService<ICompensationService>();
+
         if (rollback)
         {
-            await _compensationService.RollbackSessionAsync(sessionId.Value, cancellationToken);
+            await compensationService.RollbackSessionAsync(sessionId.Value, cancellationToken);
         }
         else
         {
-            await _compensationService.CommitSessionAsync(sessionId.Value, cancellationToken);
+            await compensationService.CommitSessionAsync(sessionId.Value, cancellationToken);
         }
 
         context.HttpContext.Items[PendingFinalizeEventKey] = (sessionId.Value, !rollback);

@@ -42,4 +42,20 @@ public sealed class RedisAdminOptionsTests
         options.Enabled.Should().BeTrue();
         options.ProtectedPatterns.Should().Contain(["biapp:custom:*", "bium:lock:*"]);
     }
+
+    [Fact]
+    public void Protected_patterns_cover_state_keys_that_are_not_cache()
+    {
+        var options = new RedisAdminOptions();
+
+        options.ProtectedPatterns.Should().Contain([
+            "biapp:subscription:quota:*",
+            "biapp:subscription:quota-user:*",
+            "biapp:authentication:app-mau:*",
+            "bium:license-exceeded:*",
+            "biapp:aiassistant:run:*",
+            "biapp:messaging:ai-response:*",
+            "biapp:gateway:captcha:used:*"
+        ]);
+    }
 }

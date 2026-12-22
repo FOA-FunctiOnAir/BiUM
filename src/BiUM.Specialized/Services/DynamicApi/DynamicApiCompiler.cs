@@ -1,6 +1,7 @@
 using BiUM.Infrastructure.Common.Models;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -18,6 +19,7 @@ public sealed class DynamicApiCompileResult
     public string? EntryPointTypeName { get; init; }
     public string? AssemblyHash { get; init; }
     public string? Error { get; init; }
+    public bool UsesCompensatableEntities { get; init; }
 }
 
 public sealed class DynamicApiCompileRequest
@@ -47,12 +49,13 @@ public static class DynamicApiCompiler
     {
         var className = $"Handler_{SanitizeTypeSeed(request.TypeNameSeed)}";
         var entryPointTypeName = $"BiUM.DynamicApi.Generated.{className}";
-        var handlerSource = BuildHandlerSource(
+        var (handlerSource, userLineOffset, generatedStatementCount) = BuildHandlerSource(
             className,
             request.HandlerSourceCode,
             request.UsesDynamicTables,
             request.DomainDbContextTypeFullName);
-        var syntaxTrees = new List<SyntaxTree> { CSharpSyntaxTree.ParseText(handlerSource) };
+        var handlerTree = CSharpSyntaxTree.ParseText(handlerSource);
+        var syntaxTrees = new List<SyntaxTree> { handlerTree };
 
         foreach (var additionalSource in request.AdditionalSourceFiles)
         {
@@ -64,22 +67,41 @@ public static class DynamicApiCompiler
             assemblyName: $"DynamicApi_{Guid.NewGuid():N}",
             syntaxTrees: syntaxTrees,
             references: references,
-            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(OptimizationLevel.Release));
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                .WithOptimizationLevel(OptimizationLevel.Release)
+                .WithAllowUnsafe(false));
+
+        var errors = compilation.GetDiagnostics()
+            .Where(d => d.Severity == DiagnosticSeverity.Error)
+            .Select(d => d.ToString())
+            .ToList();
+
+        if (errors.Count > 0)
+        {
+            return Failed(string.Join(Environment.NewLine, errors));
+        }
+
+        var userStatements = GetUserStatements(handlerTree, generatedStatementCount);
+        var guard = DynamicApiSourceGuard.Analyze(compilation.GetSemanticModel(handlerTree), userStatements, userLineOffset);
+
+        if (guard.Violations.Count > 0)
+        {
+            return Failed($"{ForbiddenApiCode}: {string.Join("; ", guard.Violations)}");
+        }
+
+        var rewrittenTree = RewriteForCancellation(handlerTree, generatedStatementCount);
+        var finalCompilation = compilation.ReplaceSyntaxTree(handlerTree, rewrittenTree);
 
         using var ms = new MemoryStream();
-        var emitResult = compilation.Emit(ms);
+        var emitResult = finalCompilation.Emit(ms);
 
         if (!emitResult.Success)
         {
-            var errors = emitResult.Diagnostics
+            var emitErrors = emitResult.Diagnostics
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
                 .Select(d => d.ToString());
 
-            return new DynamicApiCompileResult
-            {
-                Success = false,
-                Error = string.Join(Environment.NewLine, errors)
-            };
+            return Failed(string.Join(Environment.NewLine, emitErrors));
         }
 
         var bytes = ms.ToArray();
@@ -89,8 +111,45 @@ public static class DynamicApiCompiler
             Success = true,
             AssemblyBytes = bytes,
             EntryPointTypeName = entryPointTypeName,
-            AssemblyHash = Convert.ToHexString(SHA256.HashData(bytes))
+            AssemblyHash = Convert.ToHexString(SHA256.HashData(bytes)),
+            UsesCompensatableEntities = guard.UsesCompensatableEntities
         };
+    }
+
+    public const string ForbiddenApiCode = "dynamic_api_forbidden_api";
+
+    private static DynamicApiCompileResult Failed(string error) =>
+        new()
+        {
+            Success = false,
+            Error = error
+        };
+
+    private static List<SyntaxNode> GetUserStatements(SyntaxTree handlerTree, int generatedStatementCount)
+    {
+        var body = GetHandlerBody(handlerTree);
+
+        return body.Statements.Skip(generatedStatementCount).Cast<SyntaxNode>().ToList();
+    }
+
+    private static BlockSyntax GetHandlerBody(SyntaxTree handlerTree) =>
+        handlerTree.GetRoot()
+            .DescendantNodes()
+            .OfType<MethodDeclarationSyntax>()
+            .First(m => m.Identifier.Text == nameof(IDynamicApiHandler.ExecuteAsync))
+            .Body!;
+
+    private static SyntaxTree RewriteForCancellation(SyntaxTree handlerTree, int generatedStatementCount)
+    {
+        var root = handlerTree.GetRoot();
+        var body = GetHandlerBody(handlerTree);
+        var rewriter = new DynamicApiCancellationRewriter();
+        var statements = body.Statements
+            .Select((statement, index) => index < generatedStatementCount ? statement : (StatementSyntax)rewriter.Visit(statement))
+            .ToList();
+        var newBody = body.WithStatements(SyntaxFactory.List(statements));
+
+        return handlerTree.WithRootAndOptions(root.ReplaceNode(body, newBody), handlerTree.Options);
     }
 
     private static string SanitizeTypeSeed(string seed)
@@ -112,45 +171,107 @@ public static class DynamicApiCompiler
         return sb.Length > 0 ? sb.ToString() : "Handler";
     }
 
-    private static string BuildHandlerSource(
+    private static (string Source, int UserLineOffset, int GeneratedStatementCount) BuildHandlerSource(
         string className,
         string userSource,
         bool usesDynamicTables,
         string? domainDbContextTypeFullName)
     {
-        var preamble = usesDynamicTables
-            ? """
-                await using var __dynamicTables = DynamicTableDbContextFactory.Create(ctx);
-            """
-            : string.IsNullOrWhiteSpace(domainDbContextTypeFullName)
-                ? string.Empty
-                : $$"""
-                    var __db = ({{domainDbContextTypeFullName}})ctx.Db;
-                    """;
+        var generatedStatements = new List<string>
+        {
+            $"var cancellationToken = {DynamicApiCancellationRewriter.TokenName};"
+        };
 
-        return $$"""
-            using System;
-            using System.Collections.Generic;
-            using System.Linq;
-            using System.Threading;
-            using System.Threading.Tasks;
-            using BiUM.Contract.Models.Api;
-            using BiUM.Specialized.Database;
-            using BiUM.Specialized.Services.DynamicApi;
-            using Microsoft.EntityFrameworkCore;
+        if (usesDynamicTables)
+        {
+            generatedStatements.Add("await using var __dynamicTables = DynamicTableDbContextFactory.Create(ctx);");
+        }
+        else if (!string.IsNullOrWhiteSpace(domainDbContextTypeFullName))
+        {
+            generatedStatements.Add($"var __db = ({domainDbContextTypeFullName})ctx.Db;");
+        }
 
-            namespace BiUM.DynamicApi.Generated;
+        var prefix = new StringBuilder();
+        prefix.AppendLine("using System;");
+        prefix.AppendLine("using System.Collections.Generic;");
+        prefix.AppendLine("using System.Linq;");
+        prefix.AppendLine("using System.Threading;");
+        prefix.AppendLine("using System.Threading.Tasks;");
+        prefix.AppendLine("using BiUM.Contract.Models.Api;");
+        prefix.AppendLine("using BiUM.Specialized.Database;");
+        prefix.AppendLine("using BiUM.Specialized.Services.DynamicApi;");
+        prefix.AppendLine("using Microsoft.EntityFrameworkCore;");
+        prefix.AppendLine();
+        prefix.AppendLine("namespace BiUM.DynamicApi.Generated;");
+        prefix.AppendLine();
+        prefix.AppendLine($"public sealed class {className} : IDynamicApiHandler");
+        prefix.AppendLine("{");
+        prefix.AppendLine($"    public async Task<object> ExecuteAsync(IDynamicApiExecutionContext ctx, CancellationToken {DynamicApiCancellationRewriter.TokenName})");
+        prefix.AppendLine("    {");
 
-            public sealed class {{className}} : IDynamicApiHandler
-            {
-                public async Task<object> ExecuteAsync(IDynamicApiExecutionContext ctx, CancellationToken cancellationToken)
-                {
-                    {{preamble}}
-                    {{userSource}}
-                }
-            }
-            """;
+        foreach (var statement in generatedStatements)
+        {
+            prefix.AppendLine($"        {statement}");
+        }
+
+        var prefixText = prefix.ToString();
+        var userLineOffset = prefixText.Count(c => c == '\n');
+        var source = new StringBuilder(prefixText);
+        source.AppendLine(userSource);
+        source.AppendLine("    }");
+        source.AppendLine("}");
+
+        return (source.ToString(), userLineOffset, generatedStatements.Count);
     }
+
+    private static readonly string[] _frameworkAssemblies =
+    [
+        "System.Private.CoreLib",
+        "System.Runtime",
+        "netstandard",
+        "System.Collections",
+        "System.Collections.Concurrent",
+        "System.ComponentModel",
+        "System.ComponentModel.Annotations",
+        "System.ComponentModel.Primitives",
+        "System.Globalization",
+        "System.Linq",
+        "System.Linq.AsyncEnumerable",
+        "System.Linq.Expressions",
+        "System.Linq.Queryable",
+        "System.Memory",
+        "System.ObjectModel",
+        "System.Runtime.Extensions",
+        "System.Runtime.Numerics",
+        "System.Security.Cryptography",
+        "System.Text.Encoding.Extensions",
+        "System.Text.Encodings.Web",
+        "System.Text.Json",
+        "System.Text.RegularExpressions",
+        "System.Threading",
+        "System.Threading.Tasks"
+    ];
+
+    private static readonly HashSet<string> _deniedAssemblies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "System.Console",
+        "System.Diagnostics.EventLog",
+        "System.Diagnostics.Process",
+        "System.IO.FileSystem.Watcher",
+        "System.IO.IsolatedStorage",
+        "System.IO.MemoryMappedFiles",
+        "System.IO.Pipes",
+        "System.Net.NameResolution",
+        "System.Net.Ping",
+        "System.Net.Requests",
+        "System.Net.Sockets",
+        "System.Net.WebClient",
+        "System.Reflection.Emit",
+        "System.Reflection.Emit.ILGeneration",
+        "System.Reflection.Emit.Lightweight",
+        "System.Runtime.Loader",
+        "Microsoft.Win32.Registry"
+    };
 
     private static IEnumerable<MetadataReference> CollectReferences(DynamicApiCompileRequest request)
     {
@@ -158,9 +279,17 @@ public static class DynamicApiCompiler
 
         if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string trustedPlatformAssemblies)
         {
-            foreach (var path in trustedPlatformAssemblies.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            var platformPaths = trustedPlatformAssemblies
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .GroupBy(Path.GetFileNameWithoutExtension, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key!, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var name in _frameworkAssemblies)
             {
-                referencePaths.Add(path);
+                if (platformPaths.TryGetValue(name, out var path))
+                {
+                    referencePaths.Add(path);
+                }
             }
         }
 
@@ -182,6 +311,11 @@ public static class DynamicApiCompiler
         foreach (var assembly in assemblies)
         {
             if (assembly.IsDynamic || string.IsNullOrEmpty(assembly.Location))
+            {
+                continue;
+            }
+
+            if (_deniedAssemblies.Contains(assembly.GetName().Name ?? string.Empty))
             {
                 continue;
             }

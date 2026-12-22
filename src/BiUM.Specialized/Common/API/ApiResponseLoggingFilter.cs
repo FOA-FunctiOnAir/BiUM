@@ -32,7 +32,7 @@ internal sealed class ApiResponseLoggingFilter(ILogger<ApiResponseLoggingFilter>
                     break;
                 case MessageSeverity.Information:
                 default:
-                    logger.LogInformation("{Path} API response message [{Code}] {Message}, {Exception}", path, message.Code, message.Message, message.Exception);
+                    logger.LogDebug("{Path} API response message [{Code}] {Message}, {Exception}", path, message.Code, message.Message, message.Exception);
                     break;
             }
         }

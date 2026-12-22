@@ -3,7 +3,6 @@ using BiUM.Specialized.Database;
 using BiUM.Specialized.Services.DynamicApi;
 using BiUM.Tests.Helpers;
 using FluentAssertions;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Xunit;
@@ -92,7 +91,7 @@ public class DynamicApiHandlerExecutionTests
     }
 
     [Fact]
-    public async Task Compiled_handler_queries_DomainDynamicApis_via_ef()
+    public async Task Compiled_handler_queries_domain_db_set_via_ef()
     {
         var correlationProvider = new TestCorrelationContextProvider();
         await using var serviceProvider = BiUMServiceFactory.BuildInMemory(
@@ -103,11 +102,17 @@ public class DynamicApiHandlerExecutionTests
         var db = scope.ServiceProvider.GetRequiredService<IDbContext>();
 
         const string source = """
-            var count = await ctx.Db.DomainDynamicApis.CountAsync(cancellationToken);
+            var count = await ctx.Db.TestCompensatableEntities.CountAsync(cancellationToken);
             return new BiUM.Contract.Models.Api.ApiResponse<int> { Value = count };
             """;
 
-        var compile = DynamicApiCompiler.Compile(source, "ef-count");
+        var prepared = DynamicApiHandlerSourceNormalizer.PrepareForCompile(source, typeof(TestBiDbContext).FullName, usesDynamicTables: false);
+        var compile = DynamicApiCompiler.Compile(new DynamicApiCompileRequest
+        {
+            HandlerSourceCode = prepared,
+            TypeNameSeed = "ef-count",
+            DomainDbContextTypeFullName = typeof(TestBiDbContext).FullName
+        });
         compile.Success.Should().BeTrue(compile.Error);
 
         var handler = LoadHandler(compile);
@@ -127,7 +132,7 @@ public class DynamicApiHandlerExecutionTests
 
         compile.Success.Should().BeTrue();
 
-        var cache = new DynamicApiRuntimeCache(new MemoryCache(new MemoryCacheOptions()));
+        var cache = new DynamicApiRuntimeCache();
         var first = cache.GetOrLoad("sample-key", compile.AssemblyBytes!, compile.EntryPointTypeName!);
         var second = cache.GetOrLoad("sample-key", compile.AssemblyBytes!, compile.EntryPointTypeName!);
 
@@ -143,7 +148,7 @@ public class DynamicApiHandlerExecutionTests
 
         compile.Success.Should().BeTrue();
 
-        var cache = new DynamicApiRuntimeCache(new MemoryCache(new MemoryCacheOptions()));
+        var cache = new DynamicApiRuntimeCache();
         var first = cache.GetOrLoad("invalidate-key", compile.AssemblyBytes!, compile.EntryPointTypeName!);
         cache.Invalidate("invalidate-key");
         var second = cache.GetOrLoad("invalidate-key", compile.AssemblyBytes!, compile.EntryPointTypeName!);
@@ -153,7 +158,7 @@ public class DynamicApiHandlerExecutionTests
 
     private static IDynamicApiHandler LoadHandler(DynamicApiCompileResult compile)
     {
-        var cache = new DynamicApiRuntimeCache(new MemoryCache(new MemoryCacheOptions()));
+        var cache = new DynamicApiRuntimeCache();
 
         return cache.GetOrLoad(
             Guid.NewGuid().ToString(),

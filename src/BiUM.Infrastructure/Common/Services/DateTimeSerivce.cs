@@ -28,5 +28,12 @@ public class DateTimeService : IDateTimeService
     public DateTime ToUserTime(DateTimeOffset value) => UserTimeZoneHelper.ToUserTime(value, CurrentZone);
     public DateTime ToUtc(DateTime userTime) => UserTimeZoneHelper.ToUtc(userTime, CurrentZone);
 
-    private TimeZoneInfo? CurrentZone => UserTimeZoneHelper.Resolve(_correlationContextAccessor?.CorrelationContext?.TimeZoneId);
+    public (DateTime StartUtc, DateTime EndUtc) UserDayRangeUtc(DateOnly day)
+    {
+        var zone = CurrentZone;
+
+        return (UserTimeZoneHelper.ToUtc(day.ToDateTime(TimeOnly.MinValue), zone), UserTimeZoneHelper.ToUtc(day.AddDays(1).ToDateTime(TimeOnly.MinValue), zone));
+    }
+
+    private TimeZoneInfo? CurrentZone => UserTimeZoneHelper.Resolve(_correlationContextAccessor?.CorrelationContext?.TimeZoneId) ?? UserTimeZoneHelper.Resolve(UserTimeZoneHelper.DefaultTimeZoneId);
 }

@@ -16,8 +16,10 @@ public class LoggingBehaviour<TRequest> : IRequestPreProcessor<TRequest> where T
 
     public Task Process(TRequest request, CancellationToken cancellationToken)
     {
-        var requestName = typeof(TRequest).Name;
-        _logger.LogInformation($"EA Request: {requestName} {request}");
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            _logger.LogDebug("EA Request: {RequestName} {Request}", typeof(TRequest).Name, request);
+        }
 
         return Task.CompletedTask;
     }

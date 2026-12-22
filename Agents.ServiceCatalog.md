@@ -25,6 +25,7 @@ Mikroservisin kendi HTTP endpoint'lerini Configuration'daki servis kataloğuna (
 - Hariç: `/api/base/*`, `[ServiceCatalog(false)]` (controller veya action), `[ApiExplorerSettings(IgnoreApi = true)]`.
 - BiUM kütüphane tiplerinde (`BaseDto`, `BaseCommand`, `BaseEntity`, `BaseEntityEvent`; assembly `BiUM.Contract/Core/Infrastructure/Specialized/Bolt`) tanımlı `Test` alanı manifeste girmez (`ServiceCatalogTypeDescriber.IsIgnoredBaseProperty`); ms'in kendi tipinde tanımlı `Test` alanı girer.
 - `[ServiceCatalog(Name = "…", Description = "…")]` (`BiUM.Core.Common.Attributes`) önerilen ad/açıklamayı manifeste ekler.
+- Manifestler süreç boyunca uç başına bir kez üretilir (`ServiceCatalogService` statik önbelleği, anahtar: domain + metot + url + action id); `GetEndpoints` aramasında her uç için yeniden yansıma yapılmaz. Nullability her property için yeni `NullabilityInfoContext` ile okunur (paylaşılan örnek thread-safe değildir).
 
 ## 3. Manifest (`ServiceCatalogManifestDto`)
 

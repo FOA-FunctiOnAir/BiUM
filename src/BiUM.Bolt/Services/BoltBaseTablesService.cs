@@ -2,6 +2,7 @@ using BiUM.Bolt.Database;
 using BiUM.Contract.Models.Api;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Constants;
+using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Common;
 using BiUM.Specialized.Database;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +25,8 @@ public interface IBoltBaseTablesService
     Task<IReadOnlyList<Guid>> GetDomainDynamicApiIdsAsync(CancellationToken cancellationToken);
 
     Task<ApiResponse> UpdateBoltDomainTranslation(Guid id, CancellationToken cancellationToken);
+
+    Task<ApiResponse> UpdateBoltDomainTranslations(IReadOnlyList<Guid> ids, CancellationToken cancellationToken);
 
     Task<ApiResponse> UpdateBoltDomainCrud(Guid id, CancellationToken cancellationToken);
 
@@ -83,6 +86,51 @@ public sealed class BoltBaseTablesService : SpecializedBase, IBoltBaseTablesServ
             .ToListAsync(cancellationToken);
 
         await _boltContext.AddOrUpdate(1, nameof(IDbContext.DomainTranslations), translation, cancellationToken);
+        await _boltContext.AddOrUpdate(2, nameof(IDbContext.DomainTranslationDetails), details, cancellationToken);
+        await _boltContext.Delete(3, nameof(IDbContext.DomainTranslationDetails), deleteDetailIds, cancellationToken);
+
+        await _boltContext.SaveChangesAsync(cancellationToken);
+
+        return response;
+    }
+
+    public async Task<ApiResponse> UpdateBoltDomainTranslations(IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+    {
+        var response = new ApiResponse();
+
+        if (!await IsSystemAsync(response, cancellationToken))
+        {
+            return response;
+        }
+
+        var translations = new List<DomainTranslation>(ids.Count);
+        var details = new List<DomainTranslationDetail>();
+        var deleteDetailIds = new List<Guid>();
+
+        foreach (var chunk in ids.Distinct().Chunk(Database.Extensions.ExistingRowsQueryChunkSize))
+        {
+            var chunkTranslations = await _context.DomainTranslations.AsNoTracking().Where(x => chunk.Contains(x.Id)).ToListAsync(cancellationToken);
+            var translationIds = chunkTranslations.Select(x => x.Id).ToList();
+
+            var chunkDetails = await _context.DomainTranslationDetails.AsNoTracking().Where(x => translationIds.Contains(x.TranslationId)).ToListAsync(cancellationToken);
+            var detailIds = chunkDetails.Select(x => x.Id).ToHashSet();
+
+            var boltDetailIds = await _boltContext.DomainTranslationDetails.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => translationIds.Contains(x.TranslationId))
+                .Select(x => x.Id)
+                .ToListAsync(cancellationToken);
+
+            translations.AddRange(chunkTranslations);
+            details.AddRange(chunkDetails);
+            deleteDetailIds.AddRange(boltDetailIds.Where(x => !detailIds.Contains(x)));
+        }
+
+        if (translations.Count == 0)
+        {
+            return response;
+        }
+
+        await _boltContext.AddOrUpdate(1, nameof(IDbContext.DomainTranslations), translations, cancellationToken);
         await _boltContext.AddOrUpdate(2, nameof(IDbContext.DomainTranslationDetails), details, cancellationToken);
         await _boltContext.Delete(3, nameof(IDbContext.DomainTranslationDetails), deleteDetailIds, cancellationToken);
 
@@ -298,9 +346,13 @@ public sealed class DomainTranslationBoltPushSource : IBoltPushSource
 
     public int Order => 1000;
 
+    public int BatchSize => IBoltPushSource.DefaultBatchSize;
+
     public Task<IReadOnlyList<Guid>> GetIdsAsync(CancellationToken cancellationToken) => _service.GetDomainTranslationIdsAsync(cancellationToken);
 
     public Task<ApiResponse> PushAsync(Guid id, CancellationToken cancellationToken) => _service.UpdateBoltDomainTranslation(id, cancellationToken);
+
+    public Task<ApiResponse> PushBatchAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken) => _service.UpdateBoltDomainTranslations(ids, cancellationToken);
 }
 
 public sealed class DomainCrudBoltPushSource : IBoltPushSource

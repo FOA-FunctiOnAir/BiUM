@@ -107,6 +107,8 @@ internal sealed class NpgsqlNativeDatabase : INativeDatabase
 
         await using (var mergeCommand = new NpgsqlCommand(BuildMergeSql(merge, staging), connection, transaction))
         {
+            mergeCommand.CommandTimeout = 0;
+
             affected = await mergeCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 

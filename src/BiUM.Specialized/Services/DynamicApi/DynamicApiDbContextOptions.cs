@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using System;
+using System.Data.Common;
 
 namespace BiUM.Specialized.Services.DynamicApi;
 
@@ -12,30 +13,40 @@ public static class DynamicApiDbContextOptions
             throw new InvalidOperationException("dynamic_api_invalid_context");
         }
 
-        Configure(builder, runtime.DatabaseType, runtime.ConnectionString);
+        var database = ctx.Db.Database;
+
+        if (!database.IsRelational())
+        {
+            throw new InvalidOperationException("dynamic_api_relational_database_required");
+        }
+
+        database.OpenConnection();
+
+        Configure(builder, runtime.DatabaseType, database.GetDbConnection(), runtime.CommandTimeoutSeconds);
+
+        _ = builder.AddInterceptors(
+            new DynamicTableSaveChangesInterceptor(ctx, runtime),
+            new DynamicTableCommandInterceptor(ctx));
     }
 
-    public static void Configure(DbContextOptionsBuilder builder, string databaseType, string connectionString)
+    public static void Configure(DbContextOptionsBuilder builder, string databaseType, DbConnection connection, int commandTimeoutSeconds)
     {
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new InvalidOperationException("dynamic_api_connection_string_missing");
-        }
+        var timeout = commandTimeoutSeconds > 0 ? commandTimeoutSeconds : (int?)null;
 
         if (string.Equals(databaseType, DynamicApiSchemaRules.DbTypePostgresql, StringComparison.OrdinalIgnoreCase))
         {
-            builder.UseNpgsql(connectionString);
+            _ = builder.UseNpgsql(connection, o => o.CommandTimeout(timeout));
 
             return;
         }
 
         if (string.Equals(databaseType, DynamicApiSchemaRules.DbTypeSqlite, StringComparison.OrdinalIgnoreCase))
         {
-            builder.UseSqlite(connectionString);
+            _ = builder.UseSqlite(connection, o => o.CommandTimeout(timeout));
 
             return;
         }
 
-        builder.UseSqlServer(connectionString);
+        _ = builder.UseSqlServer(connection, o => o.CommandTimeout(timeout));
     }
 }

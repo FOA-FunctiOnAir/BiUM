@@ -16,9 +16,10 @@ namespace BiUM.Infrastructure.Services.Caching.Redis;
 
 public class RedisClient : IRedisClient, IRedisKeyAdmin
 {
+    private const int UnlinkChunkSize = 500;
+
     private readonly string _optionsName;
     private readonly RedisOptions _redisClientOptions;
-    private readonly IDateTimeService _dateTimeService;
     private readonly ILogger<RedisClient> _logger;
 
     private readonly IConnectionMultiplexer? _connectionMultiplexer;
@@ -33,7 +34,6 @@ public class RedisClient : IRedisClient, IRedisKeyAdmin
     {
         _optionsName = optionsName ?? throw new ArgumentNullException(nameof(optionsName));
         _redisClientOptions = redisClientOptionsMonitor.Get(_optionsName);
-        _dateTimeService = dateTimeService;
         _logger = logger;
 
         if (!_redisClientOptions.Enable)
@@ -71,7 +71,6 @@ public class RedisClient : IRedisClient, IRedisKeyAdmin
     {
         _optionsName = optionsName;
         _redisClientOptions = redisClientOptions;
-        _dateTimeService = dateTimeService;
         _logger = logger;
         _database = database;
         _defaultCacheTimeout = redisClientOptions.DefaultCacheTimeout;
@@ -231,7 +230,7 @@ public class RedisClient : IRedisClient, IRedisKeyAdmin
             }
             else
             {
-                expiresIn = TimeSpan.FromTicks(_dateTimeService.Now.AddMinutes(1).Ticks);
+                expiresIn = TimeSpan.FromMinutes(1);
             }
         }
 
@@ -311,64 +310,13 @@ public class RedisClient : IRedisClient, IRedisKeyAdmin
         return await _database.KeyTimeToLiveAsync(key);
     }
 
-    /// <summary>
-    /// The RemoveAllAsync method removes all cache items from the Redis database asynchronously. It takes an optional IEnumerable<string> keys parameter that represents the specific cache items to remove. If the keys parameter is not specified, all cache items in the database will be removed.
-    /// </summary>
-    /// <typeparam name="T">The type of the cache items being removed.</typeparam>
-    /// <param name="keys">An optional IEnumerable of strings that represent the keys of the cache items to be removed. If null, all cache items in the database will be removed.</param>
-    /// <returns>A Task object representing an asynchronous operation that returns the number of cache items removed from the database.</returns>
-    /// <remarks>If the database connection is lost during the operation, some cache items may not be removed. To ensure that all cache items are removed, it is recommended to retry the operation if necessary.</remarks>
-    public async Task<int> RemoveAllAsync<T>(IEnumerable<string>? keys = null)
+    public async Task<int> RemoveAllAsync<T>(IEnumerable<string> keys)
     {
-        _ = _connectionMultiplexer ?? throw new InvalidOperationException("Redis client is not enabled");
+        ArgumentNullException.ThrowIfNull(keys);
+
         _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");
 
-        var keyCount = 0;
-
-        if (keys is null)
-        {
-            var endpoints = _connectionMultiplexer.GetEndPoints();
-
-            if (endpoints.Length == 0)
-            {
-                return 0;
-            }
-
-            foreach (var endpoint in endpoints)
-            {
-                var server = _connectionMultiplexer.GetServer(endpoint);
-
-                if (server.IsReplica)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    await foreach (var key in server.KeysAsync(pattern: "*"))
-                    {
-                        await _database.KeyDeleteAsync(key);
-
-                        keyCount++;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Error clearing redis database");
-                }
-            }
-        }
-        else
-        {
-            var redisKeys = keys.Where(k => !string.IsNullOrEmpty(k)).Select(k => (RedisKey)k).ToArray();
-
-            if (redisKeys.Length > 0)
-            {
-                return (int)await _database.KeyDeleteAsync(redisKeys);
-            }
-        }
-
-        return keyCount;
+        return (int)await UnlinkAsync(keys.Where(k => !string.IsNullOrEmpty(k)).Distinct().ToList());
     }
 
     /// <summary>
@@ -426,7 +374,7 @@ public class RedisClient : IRedisClient, IRedisKeyAdmin
             }
             else
             {
-                expiresIn = TimeSpan.FromTicks(_dateTimeService.Now.AddMinutes(1).Ticks);
+                expiresIn = TimeSpan.FromMinutes(1);
             }
         }
 
@@ -758,11 +706,18 @@ public class RedisClient : IRedisClient, IRedisKeyAdmin
     {
         _ = _database ?? throw new InvalidOperationException("Redis client is not enabled");
 
+        return await UnlinkAsync(keys.Where(k => !string.IsNullOrEmpty(k)).ToList());
+    }
+
+    private async Task<long> UnlinkAsync(IReadOnlyList<string> keys)
+    {
         long deleted = 0;
 
-        foreach (var chunk in keys.Where(k => !string.IsNullOrEmpty(k)).Chunk(500))
+        foreach (var chunk in keys.Chunk(UnlinkChunkSize))
         {
-            deleted += await _database.KeyDeleteAsync(chunk.Select(k => (RedisKey)k).ToArray());
+            var result = await _database!.ExecuteAsync("UNLINK", chunk.Cast<object>().ToArray());
+
+            deleted += (long)result;
         }
 
         return deleted;

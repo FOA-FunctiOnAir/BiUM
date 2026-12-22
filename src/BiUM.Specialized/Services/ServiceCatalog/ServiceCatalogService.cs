@@ -1,6 +1,7 @@
 using BiUM.Contract.Models.Api;
 using BiUM.Contract.Models.MessageBroker;
 using BiUM.Core.Common.Attributes;
+using BiUM.Core.Common.Utils;
 using BiUM.Core.Constants;
 using BiUM.Core.HttpClients;
 using BiUM.Specialized.Common;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -26,6 +28,8 @@ public class ServiceCatalogService : InfrastructureBase, IServiceCatalogService
     private const int MaxPageSize = 100;
 
     private static readonly JsonElement NullElement = JsonDocument.Parse("null").RootElement.Clone();
+
+    private static readonly ConcurrentDictionary<string, ServiceCatalogManifestDto> ManifestCache = new(StringComparer.Ordinal);
 
     private readonly IApiDescriptionGroupCollectionProvider _apiDescriptionProvider;
     private readonly IHttpClientsService _httpClientsService;
@@ -196,7 +200,7 @@ public class ServiceCatalogService : InfrastructureBase, IServiceCatalogService
                 endpoint.ServiceHttpType = status.ServiceHttpType;
                 endpoint.PreviewStatus = status.PreviewStatus;
                 endpoint.PreviewId = status.PreviewId;
-                endpoint.PreviewRequestedAt = status.PreviewRequestedAt;
+                endpoint.PreviewRequestedAt = status.PreviewRequestedAt is { } previewRequestedAt ? UserTimeZone.AsUtc(previewRequestedAt) : null;
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -321,6 +325,11 @@ public class ServiceCatalogService : InfrastructureBase, IServiceCatalogService
     }
 
     private ServiceCatalogManifestDto BuildManifest(ApiDescription description, ControllerActionDescriptor action)
+    {
+        return ManifestCache.GetOrAdd($"{BiAppOptions.Domain}|{description.HttpMethod}|{GetUrl(description)}|{action.Id}", _ => CreateManifest(description, action));
+    }
+
+    private ServiceCatalogManifestDto CreateManifest(ApiDescription description, ControllerActionDescriptor action)
     {
         var catalog = GetCatalogAttribute(action);
         var (responseType, isPaginated) = ServiceCatalogTypeDescriber.UnwrapResponseType(action.MethodInfo.ReturnType);

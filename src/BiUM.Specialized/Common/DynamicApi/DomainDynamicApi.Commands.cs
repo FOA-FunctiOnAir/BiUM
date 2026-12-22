@@ -15,7 +15,6 @@ public record SaveDomainDynamicApiCommand : BaseCommandDto
     public Guid ExecutionType { get; set; }
     public Guid RuntimePlatformType { get; set; }
     public required string SourceCode { get; set; }
-    public bool Compensatible { get; set; }
     public IList<SaveDomainDynamicApiCommandParameter> DynamicApiParameters { get; set; } = [];
 }
 

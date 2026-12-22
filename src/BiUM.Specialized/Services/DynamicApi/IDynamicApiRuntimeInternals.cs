@@ -6,7 +6,9 @@ internal interface IDynamicApiRuntimeInternals
 {
     Guid DynamicApiId { get; }
 
-    string ConnectionString { get; }
-
     string DatabaseType { get; }
+
+    bool IsReadOnlyRequest { get; }
+
+    int CommandTimeoutSeconds { get; }
 }

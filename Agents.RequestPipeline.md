@@ -50,8 +50,15 @@ Bu belge, ASP.NET Core pipeline’da BiUM’un eklediği middleware ve filtreler
 `BiUM.Specialized/ApplicationExtensions.Services.cs` içinde:
 
 - **`ApiResponseTransactionRollbackFilter`**: `ApiResponse.Success == false` → `HttpContext.Items[ApiResponseTransactionRollbackFilter.RollbackRequestedKey] = true` → `RequestTransactionMiddleware`, `next()` sonrası bu bayrağı görürse exception atmadan (normal response akışını bozmadan) DB transaction'ı rollback eder.
-- **`ApiResponseLoggingFilter`**: `ObjectResult` içindeki `ApiResponse` / `ApiResponse<T>` için her `ResponseMessage` şiddetine göre log (`Error` → **`LogError`**); istek yolu log alanına eklenir.
-- **`CompensatableApiActionFilter`**: Telafi oturumu; bkz. [Agents.Compensation.md](Agents.Compensation.md).
+- **`ApiResponseLoggingFilter`**: `ObjectResult` içindeki `ApiResponse` / `ApiResponse<T>` için her `ResponseMessage` şiddetine göre log (`Error` → **`LogError`**, `Warning` → **`LogWarning`**, `Information` → **`LogDebug`**); istek yolu log alanına eklenir.
+- **`CompensatableApiActionFilter`**: Telafi oturumu; bkz. [Agents.Compensation.md](Agents.Compensation.md). Yalnız `ICorrelationContextAccessor` enjekte edilir; `ICrudService` / `IDynamicApiService` / `ICompensationService` yalnız `[CompensatableApi]` olan uçta `HttpContext.RequestServices`'ten çözülür (diğer isteklerde hiç oluşturulmaz).
+- MediatR `LoggingBehaviour` (`EA Request: …`) yalnız **Debug** seviyesinde yazar.
+
+## 4a. SaveChanges maliyeti
+
+- `EntitySaveChangesInterceptor` her `SaveChanges`'te `ChangeTracker.DetectChanges()`'i bir kez çağırır, kendi işi boyunca `AutoDetectChangesEnabled`'ı kapatıp sonra eski değerine döndürür (translation, `IBaseEntity`, compensation, lisans kapasitesi taramaları ayrıca DetectChanges yapmaz). Damgalanan (`Updated…`) entry'ler `EntityEntry.DetectChanges()` ile tek tek işaretlenir; EF kendi `DetectChanges`'ini interceptor'dan sonra yine çalıştırır.
+- `LazyTransactionBeginInterceptor` transaction açıldığı yerin stack trace'ini yalnız `BaseDbContext` logger'ı **Debug** açıkken tutar; açık transaction'la dispose uyarısında aksi halde `(enable Debug logging to capture)` yazılır.
+- `AddDatabase`: bağlantı dizesi ve migration assembly adı DbContext her oluşturulduğunda değil, bir kez (`Lazy`) hesaplanır.
 
 ## 5. Diğer ilgili bileşenler
 

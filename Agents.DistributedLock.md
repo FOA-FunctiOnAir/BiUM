@@ -6,7 +6,7 @@ Pods of the same microservice share one database. Work that must run on exactly 
 
 - `IDistributedLock`
   - `TryAcquireAsync(name)`: returns a handle, or `null` immediately when another holder has the lock.
-  - `AcquireAsync(name, timeout)`: retries every second until `timeout`; `null` when still held.
+  - `AcquireAsync(name, timeout)`: retries with jittered exponential backoff (25 ms doubling up to 1 s, each wait 50–100 % of the step, never past the deadline) until `timeout`; `null` when still held.
 - `IDistributedLockHandle` (`IAsyncDisposable`): `Key`, `LockLost` (cancelled when the lock can no longer be guaranteed). Disposing releases the lock.
 - `DistributedLockExtensions.RunExclusiveAsync(name, timeout, action)`: runs `action` under the lock, throws `TimeoutException` when it cannot be acquired; with a `null` lock it just runs the action.
 - `StartupLocks`: `startup-database`, `startup-seed`, `startup-bolt`, `Timeout` (10 min).

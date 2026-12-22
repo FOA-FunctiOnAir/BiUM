@@ -23,7 +23,7 @@ Sınıf: `BiUM.Core/Common/Configs/RedisOptions.cs`
 | **`DefaultClientKey`** | Varsayılan profil anahtarı: **`"Default"`** → **`RedisOptions:Default`**. |
 | **`Enable`** | **false** ise ilgili profilde **`RedisClient` oluşturulmaz**; DI’da **`IRedisClient` kaydı da yapılmaz** (çoğaltılmış çağrılarda bile). |
 | **`ConnectionString`** | StackExchange.Redis bağlantı dizesi. |
-| **`DefaultCacheTimeout`** | Opsiyonel varsayılan TTL; kullanıcı API’sinde parametre ile geçişte kullanılabilir. |
+| **`DefaultCacheTimeout`** | Opsiyonel varsayılan TTL; `AddAsync` / `ReplaceAsync` süre verilmeden çağrılırsa kullanılır, o da yoksa TTL 1 dakikadır. |
 
 ## 3. DI kaydı (`AddBiUMRedisClients`)
 
@@ -60,16 +60,20 @@ Profilde **`Enable: false`** ise:
 
 ## 6. Bolt sonrası önbellek temizliği
 
-Bolt okuyan ms, açılışta en az bir Bolt grubu uyguladıysa kendi `biapp:{domain}:*` anahtarlarını siler (`BoltCacheCleaner`, [Agents.Bolt.md](Agents.Bolt.md) §4). Önek `RedisKeyPattern.DomainPrefix(BiAppOptions.Domain)`: noktalar atılır, küçük harf (`EnergyTracking` → `biapp:energytracking:`). Önbellek olmayan durum anahtarları (revoke listeleri, sayaçlar vb.) ms tarafından `services.AddBoltCacheKeep("<glob>")` ile bildirilir ve silinmez. Yeni bir ms `biapp:{domain}:` altında kalıcı durum tutuyorsa bu kaydı eklemek zorunludur.
+Bolt okuyan ms, açılışta en az bir Bolt grubu uyguladıysa kendi `biapp:{domain}:*` anahtarlarını siler (`BoltCacheCleaner`, [Agents.Bolt.md](Agents.Bolt.md) §4). Önek `RedisKeyPattern.DomainPrefix(BiAppOptions.Domain)`: noktalar atılır, küçük harf (`EnergyTracking` → `biapp:energytracking:`). Önbellek olmayan durum anahtarları (revoke listeleri, sayaçlar vb.) ms tarafından `services.AddBoltCacheKeep("<glob>")` ile bildirilir ve silinmez; `RedisAdminOptions.ProtectedPatterns` (§7) her zaman korunur. Silme 500'lük `UNLINK` parçalarıyla yapılır. Yeni bir ms `biapp:{domain}:` altında kalıcı durum tutuyorsa bu kaydı eklemek zorunludur.
 
 ## 7. Redis yönetimi (`/api/base/Redis/*`)
 
-- `RedisClient` ayrıca `IRedisKeyAdmin` uygular: tür/TTL/boyut özeti, türe göre içerik (string; hash/list/set/zset ilk 500 öğe), TTL verme/süresiz yapma, string değeri (TTL korunur) ve hash alanı yazma, toplu silme (500'lük parçalar).
+- `RedisClient` ayrıca `IRedisKeyAdmin` uygular: tür/TTL/boyut özeti, türe göre içerik (string; hash/list/set/zset ilk 500 öğe), TTL verme/süresiz yapma, string değeri (TTL korunur) ve hash alanı yazma, toplu silme (500'lük `UNLINK` parçaları; Redis belleği arka planda boşaltır, sunucu bloklanmaz).
 - `RedisController` (BiUM.Specialized, `[ServiceCatalog(false)]`) her ms'te vardır ve 1.6.10'dan beri varsayılan olarak açıktır (`RedisAdminOptions.Enabled = true`; Redis kapalı ms'te `redis_admin_disabled`). Bir ms kapatmak isterse `services.AddBiUMRedisAdmin(o => o.Enabled = false)`; aynı çağrı korunan desen eklemek için de kullanılır. Bir ortamdaki ms'ler aynı Redis'i kullandığı için hangi ms'ten çağrıldığı görülen anahtarları değiştirmez; Configuration'daki Redis ekranları hedef ms'i Microservice alanından seçer (`microserviceId`, web `BASE_ENDPOINTS_REQUIRING_MS_ID`).
 - Uçlar: `GET GetKeys` (`Pattern` ya da `Q` → `*q*`, en çok 10.000 anahtar taranır, anahtara göre sıralı sayfa), `GET GetKey?key=`, `POST SetKeyTtl {key, ttlSeconds}` (boş = süresiz, ≤0 → `redis_ttl_invalid`), `POST SetKeyValue {key, field?, value}` (yalnız string ve hash alanı, diğerleri `redis_value_not_editable`), `POST DeleteKey {key}`, `GET GetDeletePreview?pattern=` (sayı, korunan sayısı, 20 örnek), `POST DeleteKeysByPattern {pattern}` (yalnız `*`/`?` içeren desen → `redis_delete_pattern_invalid`).
 - Yetki: istek tenant'ı System değilse `redis_admin_system_tenant_required`. Rol yetkisi ekrandan verilir.
-- Korunan anahtarlar (`RedisAdminOptions.ProtectedPatterns`, varsayılan `biapp:authentication:revoked-login:*`, `bium:lock:*`, `bium:bolt-push:*`, `bium:bolt-status:*`): görüntülenir, değiştirilemez/silinemez (`redis_key_protected`); desenle silmede atlanır. Her değişiklik kullanıcı ve tenant ile `Warning` seviyesinde loglanır.
+- Korunan anahtarlar (`RedisAdminOptions.ProtectedPatterns`, varsayılan `biapp:authentication:revoked-login:*`, `bium:lock:*`, `bium:bolt-push:*`, `bium:bolt-status:*`, `bium:license-exceeded:*`, `biapp:subscription:quota:*`, `biapp:subscription:quota-user:*`, `biapp:authentication:app-mau:*`, `biapp:aiassistant:run:*`, `biapp:aiassistant:waiting-run:*`, `biapp:aiassistant:user-token:*`, `biapp:aiassistant:conversation:*`, `biapp:aiassistant:knowledge-indexer-lock`, `biapp:aiassistant:query-learning-lock`, `biapp:messaging:ai-response:*`, `biapp:gateway:captcha:used:*`; önbellek değil durum tutan anahtarlar, Bolt sonrası temizlik de bunları atlar): görüntülenir, değiştirilemez/silinemez (`redis_key_protected`); desenle silmede atlanır. Her değişiklik kullanıcı ve tenant ile `Warning` seviyesinde loglanır.
 
 ## 8. AI ajanları için
 
 `RedisOptions` alanları, `RedisServiceCollectionExtensions` dal koşulları veya `RedisClient` API’si değişirse bu dosya ile kök **`AGENTS.md`** senkron tutulmalıdır.
+
+## 8. Toplu silme
+
+- `IRedisClient.RemoveAllAsync<T>(keys)` yalnız verilen anahtarları siler (boş/tekrarlı anahtarlar atlanır, 500'lük `UNLINK` parçaları). Anahtarsız "her şeyi sil" çağrısı yoktur: ortamdaki tüm ms aynı Redis'i paylaştığı için kilitleri, kota/MAU sayaçlarını, iptal edilmiş oturumları ve AI çalışma durumunu da silerdi. Toplu temizlik için `/api/base/Redis/*` desenle silme ucu (korunan anahtarları atlar) kullanılır.

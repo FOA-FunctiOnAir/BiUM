@@ -7,6 +7,7 @@ using BiUM.Infrastructure.Common.Models;
 using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -103,6 +104,10 @@ public partial class CrudService
             {
                 sb.AppendLine($"ALTER TABLE {table} ALTER COLUMN {Q(newC.ColumnName)} TYPE {ToPgSqlType(newC)};");
             }
+            else if (newC.DataTypeId == Ids.DataType.DateTime)
+            {
+                sb.AppendLine(GenerateTimestampToUtcPgSql(schema, crud.TableName, newC.ColumnName));
+            }
         }
 
         if (crud.Compensatible)
@@ -113,10 +118,18 @@ public partial class CrudService
         return sb.ToString();
     }
 
+    private static string GenerateTimestampToUtcPgSql(string schema, string tableName, string columnName)
+    {
+        var table = $"{Q(schema)}.{Q(tableName)}";
+        var column = Q(columnName);
+
+        return $"DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = '{Literal(schema)}' AND table_name = '{Literal(tableName)}' AND column_name = '{Literal(columnName)}' AND data_type = 'timestamp without time zone') THEN ALTER TABLE {table} ALTER COLUMN {column} TYPE timestamp with time zone USING {column} AT TIME ZONE 'UTC'; END IF; END $$;";
+    }
+
+    private static string Literal(string value) => value.Replace("'", "''");
+
     private static string ToPgSqlType(DomainCrudVersionColumn c)
     {
-        var useTimeZoneInTimestamp = false;
-
         if (c.DataTypeId == Ids.DataType.String)
         {
             if (c.MaxLength is > 0)
@@ -149,7 +162,7 @@ public partial class CrudService
 
         if (c.DataTypeId == Ids.DataType.DateTime)
         {
-            return useTimeZoneInTimestamp ? "timestamp with time zone" : "timestamp without time zone";
+            return "timestamp with time zone";
         }
 
         if (c.DataTypeId == Ids.DataType.DateOnly)
@@ -493,14 +506,19 @@ END;
                 return d;
             }
 
-            if (DateOnly.TryParse(value.ToString(), out var dd))
+            if (value is DateTime dateTime)
+            {
+                return DateOnly.FromDateTime(dateTime);
+            }
+
+            if (DateOnly.TryParse(value.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var dd))
             {
                 return dd;
             }
 
-            if (DateTime.TryParse(value.ToString(), out var dt))
+            if (TryParseUtc(value.ToString(), out var instant))
             {
-                return DateOnly.FromDateTime(dt);
+                return DateOnly.FromDateTime(UserTimeZone.ToUserTime(instant, UserTimeZone.Current ?? UserTimeZone.Resolve(UserTimeZone.DefaultTimeZoneId)));
             }
 
             throw new ArgumentException("Invalid DateOnly");
@@ -513,12 +531,12 @@ END;
                 return t;
             }
 
-            if (TimeOnly.TryParse(value.ToString(), out var tt))
+            if (TimeOnly.TryParse(value.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var tt))
             {
                 return tt;
             }
 
-            if (DateTime.TryParse(value.ToString(), out var dt))
+            if (DateTime.TryParse(value.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
             {
                 return TimeOnly.FromDateTime(dt);
             }
@@ -530,18 +548,37 @@ END;
         {
             if (value is DateTime dt)
             {
-                return dt;
+                return UserTimeZone.AsUtc(dt);
             }
 
-            if (DateTime.TryParse(value.ToString(), out var dtt))
+            if (value is DateTimeOffset dto)
             {
-                return dtt;
+                return dto.UtcDateTime;
+            }
+
+            if (TryParseUtc(value.ToString(), out var utc))
+            {
+                return utc;
             }
 
             throw new ArgumentException("Invalid DateTime");
         }
 
         return value;
+    }
+
+    private static bool TryParseUtc(string? raw, out DateTime utc)
+    {
+        if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            utc = parsed.UtcDateTime;
+
+            return true;
+        }
+
+        utc = default;
+
+        return false;
     }
 
     private async Task<DomainCrudVersion?> FindPublishedVersionAsync(string code, CancellationToken ct)

@@ -1,5 +1,6 @@
 using BiUM.Core.Caching.Redis;
 using BiUM.Core.Common.Configs;
+using BiUM.Specialized.Services.RedisAdmin;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -47,7 +48,8 @@ public sealed class BoltCacheCleaner
         {
             var prefix = RedisKeyPattern.DomainPrefix(_biAppOptions.Domain);
             var keys = await redis.ScanKeysAsync($"{prefix}*", ScanLimit);
-            var toDelete = keys.Where(key => !RedisKeyPattern.IsMatchAny(key, _cacheOptions.KeepPatterns)).ToList();
+            var protectedPatterns = _serviceProvider.GetService<IOptions<RedisAdminOptions>>()?.Value.ProtectedPatterns ?? [];
+            var toDelete = keys.Where(key => !RedisKeyPattern.IsMatchAny(key, _cacheOptions.KeepPatterns) && !RedisKeyPattern.IsMatchAny(key, protectedPatterns)).ToList();
 
             if (toDelete.Count == 0)
             {

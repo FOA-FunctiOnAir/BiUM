@@ -1,5 +1,4 @@
 using BiUM.Contract.Models.MessageBroker;
-using BiUM.Core.Common.Attributes;
 using System;
 using System.Collections.Generic;
 
@@ -75,7 +74,6 @@ public class ServiceCatalogEndpointDto
 
     public Guid? PreviewId { get; set; }
 
-    [UserTime]
     public DateTime? PreviewRequestedAt { get; set; }
 }
 

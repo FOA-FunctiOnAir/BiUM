@@ -3,6 +3,7 @@ using BiUM.Core.Common.Configs;
 using BiUM.Core.Compensation;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Infrastructure.Persistence.Extensions;
+using BiUM.Infrastructure.Persistence.ValueConverters;
 using BiUM.Specialized.Interceptors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -47,6 +48,7 @@ public class BaseDbContext : DbContext, IDbContext
         _entitySaveChangesInterceptor = entitySaveChangesInterceptor;
         _correlationContextAccessor = serviceProvider.GetService<ICorrelationContextAccessor>();
         _logger = serviceProvider.GetService<ILogger<BaseDbContext>>();
+        _lazyTransactionBeginInterceptor.CaptureStackTrace = _logger?.IsEnabled(LogLevel.Debug) == true;
 
         BiAppOptions = serviceProvider.GetRequiredService<IOptions<BiAppOptions>>().Value;
     }
@@ -60,6 +62,7 @@ public class BaseDbContext : DbContext, IDbContext
         _boltSaveChangesInterceptor = boltSaveChangesInterceptor;
         _correlationContextAccessor = serviceProvider.GetService<ICorrelationContextAccessor>();
         _logger = serviceProvider.GetService<ILogger<BaseDbContext>>();
+        _lazyTransactionBeginInterceptor.CaptureStackTrace = _logger?.IsEnabled(LogLevel.Debug) == true;
 
         BiAppOptions = serviceProvider.GetRequiredService<IOptions<BiAppOptions>>().Value;
     }
@@ -113,12 +116,14 @@ public class BaseDbContext : DbContext, IDbContext
         modelBuilder.Entity<DomainCrudVersion>().HasIndex(c => c.Deleted);
         modelBuilder.Entity<DomainCrudVersionColumn>().HasIndex(c => c.Deleted);
         modelBuilder.Entity<DomainDynamicApi>().HasIndex(c => c.Deleted);
-        modelBuilder.Entity<DomainDynamicApi>().HasIndex(c => new { c.TenantId, c.Code }).IsUnique();
+        modelBuilder.Entity<DomainDynamicApi>().HasIndex(c => c.Code).IsUnique().HasFilter(GetNotDeletedIndexFilter());
         modelBuilder.Entity<DomainDynamicApiParameter>().HasIndex(c => c.Deleted);
         modelBuilder.Entity<DomainDynamicApiTable>().HasIndex(c => c.Deleted);
         modelBuilder.Entity<DomainDynamicApiTable>().HasIndex(c => new { c.Schema, c.TableName });
         modelBuilder.Entity<DomainDynamicApiTable>().HasIndex(c => new { c.DynamicApiId, c.Schema, c.TableName }).IsUnique();
         modelBuilder.Entity<DomainDynamicApiVersion>().HasIndex(c => c.Deleted);
+        modelBuilder.Entity<DomainDynamicApiVersion>().HasIndex(c => new { c.Code, c.Version }).IsDescending(false, true);
+        modelBuilder.Entity<DomainDynamicApiVersion>().HasIndex(c => new { c.DynamicApiId, c.Version });
         modelBuilder.Entity<DomainDynamicApiVersionParameter>().HasIndex(c => c.Deleted);
         modelBuilder.Entity<DomainDynamicExportRequest>().HasIndex(c => c.Deleted);
         modelBuilder.Entity<DomainDynamicExportRequest>().HasIndex(c => new { c.TenantId, c.CreatedBy });
@@ -181,6 +186,28 @@ public class BaseDbContext : DbContext, IDbContext
         base.OnModelCreating(modelBuilder);
     }
 
+    private string? GetNotDeletedIndexFilter()
+    {
+        var providerName = Database.ProviderName ?? string.Empty;
+
+        if (providerName.Contains("Npgsql", StringComparison.OrdinalIgnoreCase))
+        {
+            return "NOT \"DELETED\"";
+        }
+
+        if (providerName.Contains("SqlServer", StringComparison.OrdinalIgnoreCase))
+        {
+            return "[DELETED] = 0";
+        }
+
+        if (providerName.Contains("Sqlite", StringComparison.OrdinalIgnoreCase))
+        {
+            return "\"DELETED\" = 0";
+        }
+
+        return null;
+    }
+
     private void LogMissingEncryptionKey(ModelBuilder modelBuilder)
     {
         var propertyNames = modelBuilder.GetEncryptedDataPropertyNames();
@@ -219,6 +246,19 @@ public class BaseDbContext : DbContext, IDbContext
              e.CStatus == CompensationStatusCodes.UpdateReadable ||
              e.CStatus == CompensationStatusCodes.DeleteReadable ||
              e.CompensationSessionId == GetCurrentCompensationSessionId()));
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        base.ConfigureConventions(configurationBuilder);
+
+        if (Database.IsNpgsql())
+        {
+            return;
+        }
+
+        configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeValueConverter>();
+        configurationBuilder.Properties<DateTime?>().HaveConversion<UtcDateTimeValueConverter>();
     }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
@@ -275,6 +315,6 @@ public class BaseDbContext : DbContext, IDbContext
         _logger?.LogError(
             "DbContext of type {DbContextType} was disposed with an open, uncommitted transaction. This indicates a missing commit/rollback wrapper on the code path that triggered this SaveChanges. Transaction was begun at: {BeginStackTrace}",
             GetType().Name,
-            _lazyTransactionBeginInterceptor.LastBeginStackTrace);
+            _lazyTransactionBeginInterceptor.LastBeginStackTrace ?? "(enable Debug logging to capture)");
     }
 }

@@ -49,6 +49,21 @@ public partial class DynamicApiService
             .Include(x => x.DynamicApiParameters)
             .FirstOrDefaultAsync(x => x.Id == command.Id, cancellationToken);
 
+        var code = command.Code.Trim();
+        var currentId = domainDynamicApi?.Id ?? command.Id ?? Guid.Empty;
+        var codeInUse = await DbContext.DomainDynamicApis
+            .AsNoTracking()
+            .AnyAsync(x => x.Code == code && x.Id != currentId, cancellationToken);
+
+        if (codeInUse)
+        {
+            await AddMessage(response, "dynamic_api_code_already_exists", cancellationToken);
+
+            return response;
+        }
+
+        var requestTenantId = ResolveRequestTenantId(command.TenantId);
+
         if (domainDynamicApi is null)
         {
             if (!CanCreateDefinition())
@@ -62,15 +77,15 @@ public partial class DynamicApiService
             {
                 Id = command.Id ?? GuidGenerator.New(),
                 ApplicationId = command.ApplicationId,
-                TenantId = command.TenantId != Guid.Empty ? command.TenantId : CorrelationContext.TenantId ?? Guid.Empty,
+                TenantId = requestTenantId,
                 MicroserviceId = command.MicroserviceId,
                 Name = command.NameTr!.ToTranslationString(),
-                Code = command.Code.Trim(),
+                Code = code,
                 HttpType = command.HttpType,
                 ExecutionType = command.ExecutionType,
                 RuntimePlatformType = command.RuntimePlatformType,
                 SourceCode = command.SourceCode,
-                Compensatible = command.Compensatible,
+                Compensatible = false,
                 CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Draft
             };
 
@@ -97,23 +112,17 @@ public partial class DynamicApiService
             }
 
             domainDynamicApi.Name = command.NameTr!.ToTranslationString();
-            domainDynamicApi.Code = command.Code.Trim();
+            domainDynamicApi.Code = code;
             domainDynamicApi.HttpType = command.HttpType;
             domainDynamicApi.ExecutionType = command.ExecutionType;
             domainDynamicApi.RuntimePlatformType = command.RuntimePlatformType;
             domainDynamicApi.SourceCode = command.SourceCode;
-            domainDynamicApi.Compensatible = command.Compensatible;
             domainDynamicApi.CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Draft;
             domainDynamicApi.CompileError = null;
 
-            if (domainDynamicApi.TenantId == Guid.Empty)
+            if (domainDynamicApi.TenantId == Guid.Empty && requestTenantId != Guid.Empty)
             {
-                var resolvedTenant = command.TenantId != Guid.Empty ? command.TenantId : CorrelationContext.TenantId ?? Guid.Empty;
-
-                if (resolvedTenant != Guid.Empty)
-                {
-                    domainDynamicApi.TenantId = resolvedTenant;
-                }
+                domainDynamicApi.TenantId = requestTenantId;
             }
 
             var paramIds = command.DynamicApiParameters
@@ -177,7 +186,7 @@ public partial class DynamicApiService
 
         _ = await DbContext.SaveChangesAsync(cancellationToken);
 
-        await InvalidateCompensationDynamicApiCacheAsync(command.Code.Trim());
+        await InvalidateCompensationDynamicApiCacheAsync(code);
 
         return response;
     }
@@ -370,6 +379,18 @@ public partial class DynamicApiService
             api.TenantId == Ids.Customer.System.Id ||
             ctxTenant == null ||
             (ctxTenant.HasValue && api.TenantId == ctxTenant.Value);
+    }
+
+    private Guid ResolveRequestTenantId(Guid bodyTenantId)
+    {
+        var headerTenantId = CorrelationContext.TenantId;
+
+        if ((headerTenantId is null || IsSystemTenantContext(headerTenantId)) && bodyTenantId != Guid.Empty)
+        {
+            return bodyTenantId;
+        }
+
+        return headerTenantId ?? Guid.Empty;
     }
 
     private static bool IsSystemTenantContext(Guid? ctxTenant) =>

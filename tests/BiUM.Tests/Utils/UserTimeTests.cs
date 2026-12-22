@@ -74,7 +74,7 @@ public sealed class UserTimeTests
     }
 
     [Fact]
-    public void DateTimeService_ShouldUseCorrelationTimeZone_AndFallBackToUtc()
+    public void DateTimeService_ShouldUseCorrelationTimeZone_AndFallBackToIstanbul()
     {
         var service = new DateTimeService(UseTimeZone("Europe/Istanbul"));
 
@@ -86,9 +86,41 @@ public sealed class UserTimeTests
 
         var withoutZone = new DateTimeService(UseTimeZone(null));
 
-        withoutZone.UserTimeZone.Should().Be(TimeZoneInfo.Utc);
-        withoutZone.ToUserTime(Utc1544).Should().Be(Utc1544);
+        withoutZone.UserTimeZone.Id.Should().Contain("Istanbul");
+        withoutZone.ToUserTime(Utc1544).Should().Be(new DateTime(2026, 10, 25, 18, 44, 12));
+        new DateTimeService().UserTimeZone.Id.Should().Contain("Istanbul");
         new DateTimeService().Now.Kind.Should().Be(DateTimeKind.Utc);
+
+        var berlin = new DateTimeService(UseTimeZone("Europe/Berlin"));
+
+        berlin.UserTimeZone.Id.Should().Contain("Berlin");
+    }
+
+    [Fact]
+    public void DateTimeService_UserDayRangeUtc_ShouldReturnUserDayBoundariesInUtc()
+    {
+        var service = new DateTimeService(UseTimeZone("Europe/Istanbul"));
+
+        var (startUtc, endUtc) = service.UserDayRangeUtc(new DateOnly(2026, 12, 21));
+
+        startUtc.Should().Be(new DateTime(2026, 12, 20, 21, 0, 0, DateTimeKind.Utc));
+        endUtc.Should().Be(new DateTime(2026, 12, 21, 21, 0, 0, DateTimeKind.Utc));
+        startUtc.Kind.Should().Be(DateTimeKind.Utc);
+        endUtc.Kind.Should().Be(DateTimeKind.Utc);
+
+        var berlin = new DateTimeService(UseTimeZone("Europe/Berlin"));
+        var (summerStart, summerEnd) = berlin.UserDayRangeUtc(new DateOnly(2026, 3, 29));
+
+        summerStart.Should().Be(new DateTime(2026, 3, 28, 23, 0, 0, DateTimeKind.Utc));
+        summerEnd.Should().Be(new DateTime(2026, 3, 29, 22, 0, 0, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public void DateTimeService_UserToday_ShouldFollowUserTimeZone()
+    {
+        var service = new DateTimeService(UseTimeZone("Europe/Istanbul"));
+
+        service.UserToday.Should().Be(DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul"))));
     }
 
     [Fact]
@@ -125,7 +157,7 @@ public sealed class UserTimeTests
     }
 
     [Fact]
-    public void ServiceCatalogEndpoint_ShouldReturnPreviewRequestedAtInUserTime()
+    public void ServiceCatalogEndpoint_ShouldReturnPreviewRequestedAtAsUtc()
     {
         UseTimeZone("Europe/Istanbul");
 
@@ -138,6 +170,6 @@ public sealed class UserTimeTests
             PreviewRequestedAt = Utc1544
         }, JsonOptions);
 
-        json.Should().Contain("\"previewRequestedAt\":\"2026-10-25T18:44:12\"");
+        json.Should().Contain("\"previewRequestedAt\":\"2026-10-25T15:44:12Z\"");
     }
 }

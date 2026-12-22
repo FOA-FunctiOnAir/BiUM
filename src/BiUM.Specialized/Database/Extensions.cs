@@ -37,6 +37,7 @@ public static partial class Extensions
         Action<DbContextOptionsBuilder>? configureOptions = null;
 
         var databaseOptions = configuration.GetDatabaseOptions();
+        var mainMigrationsAssembly = new Lazy<string?>(() => EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration));
 
         if (databaseOptions.Type == DatabaseTypes.InMemory)
         {
@@ -45,19 +46,20 @@ public static partial class Extensions
         }
         else if (databaseOptions.Type == DatabaseTypes.MSSQL)
         {
+            var connectionString = DatabaseConnectionStrings.ForSqlServer(
+                configuration.GetRequiredDatabaseConnectionString(),
+                DatabaseConnectionStrings.GetApplicationName(configuration));
+
             configureOptions = options =>
                 options.UseSqlServer(
-                    DatabaseConnectionStrings.ForSqlServer(
-                        configuration.GetRequiredDatabaseConnectionString(),
-                        DatabaseConnectionStrings.GetApplicationName(configuration)),
+                    connectionString,
                     sql =>
                     {
-                        var mainMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration);
-
-                        if (mainMigrationsAssembly is not null)
+                        if (mainMigrationsAssembly.Value is { } migrationsAssembly)
                         {
-                            _ = sql.MigrationsAssembly(mainMigrationsAssembly);
+                            _ = sql.MigrationsAssembly(migrationsAssembly);
                         }
+
                         _ = sql.EnableRetryOnFailure(
                             maxRetryCount: 5,
                             maxRetryDelay: TimeSpan.FromSeconds(10),
@@ -76,12 +78,11 @@ public static partial class Extensions
                     connectionString,
                     npgsqlOptions =>
                     {
-                        var mainMigrationsAssembly = EfMigrationsAssemblyResolver.GetActiveMigrationsAssemblyName(configuration);
-
-                        if (mainMigrationsAssembly is not null)
+                        if (mainMigrationsAssembly.Value is { } migrationsAssembly)
                         {
-                            _ = npgsqlOptions.MigrationsAssembly(mainMigrationsAssembly);
+                            _ = npgsqlOptions.MigrationsAssembly(migrationsAssembly);
                         }
+
                         npgsqlOptions.EnableRetryOnFailure(
                             maxRetryCount: 5,
                             maxRetryDelay: TimeSpan.FromSeconds(10),

@@ -76,22 +76,32 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
         InterceptionResult<int> result)
     {
         EnsureNotSavingOnHttpGet(eventData.Context);
-        EnforceLicenseCapacityAsync(eventData.Context, CancellationToken.None).GetAwaiter().GetResult();
-        CollectTranslationChanges(eventData.Context);
 
-        // L-6: compute ChangeTracker entries once and pass to both methods.
-        if (eventData.Context is BaseDbContext bdc)
+        var autoDetect = SuspendAutoDetectChanges(eventData.Context);
+
+        try
         {
-            var entries = bdc.ChangeTracker.Entries<IBaseEntity>().ToList();
-            UpdateEntities(bdc, entries);
-            CompensationEntityProcessor.Apply(bdc, _correlationContextProvider, _serviceProvider, _dateTimeService);
-            CollectAuditEntries(bdc, entries);
+            EnforceLicenseCapacityAsync(eventData.Context, CancellationToken.None).GetAwaiter().GetResult();
+            CollectTranslationChanges(eventData.Context);
+
+            if (eventData.Context is BaseDbContext bdc)
+            {
+                var entries = bdc.ChangeTracker.Entries<IBaseEntity>().ToList();
+
+                UpdateEntities(bdc, entries);
+                CompensationEntityProcessor.Apply(bdc, _correlationContextProvider, _serviceProvider, _dateTimeService);
+                CollectAuditEntries(bdc, entries);
+            }
+            else
+            {
+                UpdateEntities(eventData.Context);
+                CompensationEntityProcessor.Apply(eventData.Context!, _correlationContextProvider, _serviceProvider, _dateTimeService);
+                CollectAuditEntries(eventData.Context);
+            }
         }
-        else
+        finally
         {
-            UpdateEntities(eventData.Context);
-            CompensationEntityProcessor.Apply(eventData.Context!, _correlationContextProvider, _serviceProvider, _dateTimeService);
-            CollectAuditEntries(eventData.Context);
+            RestoreAutoDetectChanges(eventData.Context, autoDetect);
         }
 
         return base.SavingChanges(eventData, result);
@@ -103,25 +113,62 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
         CancellationToken cancellationToken = default)
     {
         EnsureNotSavingOnHttpGet(eventData.Context);
-        await EnforceLicenseCapacityAsync(eventData.Context, cancellationToken);
-        CollectTranslationChanges(eventData.Context);
 
-        // L-6 + M-3: single ChangeTracker scan; async path uses ApplyAsync (no sync-over-async).
-        if (eventData.Context is BaseDbContext bdc)
+        var autoDetect = SuspendAutoDetectChanges(eventData.Context);
+
+        try
         {
-            var entries = bdc.ChangeTracker.Entries<IBaseEntity>().ToList();
-            UpdateEntities(bdc, entries);
-            await CompensationEntityProcessor.ApplyAsync(bdc, _correlationContextProvider, _serviceProvider, _dateTimeService, cancellationToken);
-            CollectAuditEntries(bdc, entries);
+            await EnforceLicenseCapacityAsync(eventData.Context, cancellationToken);
+            CollectTranslationChanges(eventData.Context);
+
+            if (eventData.Context is BaseDbContext bdc)
+            {
+                var entries = bdc.ChangeTracker.Entries<IBaseEntity>().ToList();
+
+                UpdateEntities(bdc, entries);
+                await CompensationEntityProcessor.ApplyAsync(bdc, _correlationContextProvider, _serviceProvider, _dateTimeService, cancellationToken);
+                CollectAuditEntries(bdc, entries);
+            }
+            else
+            {
+                UpdateEntities(eventData.Context);
+                await CompensationEntityProcessor.ApplyAsync(eventData.Context!, _correlationContextProvider, _serviceProvider, _dateTimeService, cancellationToken);
+                CollectAuditEntries(eventData.Context);
+            }
         }
-        else
+        finally
         {
-            UpdateEntities(eventData.Context);
-            await CompensationEntityProcessor.ApplyAsync(eventData.Context!, _correlationContextProvider, _serviceProvider, _dateTimeService, cancellationToken);
-            CollectAuditEntries(eventData.Context);
+            RestoreAutoDetectChanges(eventData.Context, autoDetect);
         }
 
         return await base.SavingChangesAsync(eventData, result, cancellationToken);
+    }
+
+    private static bool SuspendAutoDetectChanges(DbContext? dbContext)
+    {
+        if (dbContext is null)
+        {
+            return false;
+        }
+
+        var tracker = dbContext.ChangeTracker;
+        var autoDetect = tracker.AutoDetectChangesEnabled;
+
+        if (autoDetect)
+        {
+            tracker.DetectChanges();
+            tracker.AutoDetectChangesEnabled = false;
+        }
+
+        return autoDetect;
+    }
+
+    private static void RestoreAutoDetectChanges(DbContext? dbContext, bool autoDetect)
+    {
+        if (dbContext is not null && autoDetect)
+        {
+            dbContext.ChangeTracker.AutoDetectChangesEnabled = true;
+        }
     }
 
     public override int SavedChanges(
@@ -382,7 +429,6 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
 
         foreach (var entry in effectiveEntries)
         {
-            // Compute once; reused in both timestamp logic and CollectEntityEvents below.
             var ownedChanged = entry.HasChangedOwnedEntities();
             var isSoftDelete = false;
 
@@ -401,6 +447,8 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
             else if (entry.State == EntityState.Modified || ownedChanged)
             {
                 EntityAuditStamper.StampModified(entry.Entity, correlationContext, _dateTimeService);
+
+                entry.DetectChanges();
             }
             else if (entry.State == EntityState.Deleted && !baseDbContext.HardDeleteEnabled)
             {

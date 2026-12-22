@@ -10,10 +10,20 @@ namespace BiUM.Specialized.Services.DynamicApi;
 public sealed class DynamicApiHttp : IDynamicApiHttp
 {
     private readonly IHttpClientsService _httpClientsService;
+    private int _callCount;
 
     public DynamicApiHttp(IHttpClientsService httpClientsService)
     {
         _httpClientsService = httpClientsService;
+    }
+
+    internal bool HasCalls => Volatile.Read(ref _callCount) > 0;
+
+    private DynamicApiHttp Track()
+    {
+        _ = Interlocked.Increment(ref _callCount);
+
+        return this;
     }
 
     public Task<ApiResponse> CallService(
@@ -25,7 +35,7 @@ public sealed class DynamicApiHttp : IDynamicApiHttp
         int? pageStart = null,
         int? pageSize = null,
         CancellationToken cancellationToken = default) =>
-        _httpClientsService.CallService(
+        Track()._httpClientsService.CallService(
             serviceId,
             parameters,
             selectedIds,
@@ -44,7 +54,7 @@ public sealed class DynamicApiHttp : IDynamicApiHttp
         int? pageStart = null,
         int? pageSize = null,
         CancellationToken cancellationToken = default) =>
-        _httpClientsService.CallService<TResponse>(
+        Track()._httpClientsService.CallService<TResponse>(
             serviceId,
             parameters,
             selectedIds,
@@ -63,7 +73,7 @@ public sealed class DynamicApiHttp : IDynamicApiHttp
         int? pageStart = null,
         int? pageSize = null,
         CancellationToken cancellationToken = default) =>
-        _httpClientsService.CallPaginatedService<TResponse>(
+        Track()._httpClientsService.CallPaginatedService<TResponse>(
             serviceId,
             parameters,
             selectedIds,
@@ -81,7 +91,7 @@ public sealed class DynamicApiHttp : IDynamicApiHttp
         int? pageStart = null,
         int? pageSize = null,
         CancellationToken cancellationToken = default) =>
-        _httpClientsService.Get<TResponse>(
+        Track()._httpClientsService.Get<TResponse>(
             url,
             parameters,
             external,
@@ -98,7 +108,7 @@ public sealed class DynamicApiHttp : IDynamicApiHttp
         int? pageStart = null,
         int? pageSize = null,
         CancellationToken cancellationToken = default) =>
-        _httpClientsService.GetPaginated<TResponse>(
+        Track()._httpClientsService.GetPaginated<TResponse>(
             url,
             parameters,
             external,
@@ -115,7 +125,7 @@ public sealed class DynamicApiHttp : IDynamicApiHttp
         int? pageStart = null,
         int? pageSize = null,
         CancellationToken cancellationToken = default) =>
-        _httpClientsService.GetContent(
+        Track()._httpClientsService.GetContent(
             url,
             parameters,
             external,
@@ -129,12 +139,12 @@ public sealed class DynamicApiHttp : IDynamicApiHttp
         Dictionary<string, dynamic>? parameters = null,
         bool external = false,
         CancellationToken cancellationToken = default) =>
-        _httpClientsService.Post(url, parameters, external, cancellationToken);
+        Track()._httpClientsService.Post(url, parameters, external, cancellationToken);
 
     public Task<ApiResponse<TResponse>> Post<TResponse>(
         string url,
         Dictionary<string, dynamic>? parameters = null,
         bool external = false,
         CancellationToken cancellationToken = default) =>
-        _httpClientsService.Post<TResponse>(url, parameters, external, cancellationToken);
+        Track()._httpClientsService.Post<TResponse>(url, parameters, external, cancellationToken);
 }

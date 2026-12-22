@@ -18,6 +18,42 @@ public sealed class RedisClientConditionalOperationsTests
         new(_database.Object, new RedisOptions { Enable = true }, "Default", Mock.Of<IDateTimeService>(), NullLogger<RedisClient>.Instance);
 
     [Fact]
+    public async Task RemoveAllAsync_unlinks_keys_in_chunks_of_500()
+    {
+        var calls = new List<int>();
+
+        _database
+            .Setup(d => d.ExecuteAsync("UNLINK", It.IsAny<object[]>()))
+            .ReturnsAsync((string _, object[] args) =>
+            {
+                calls.Add(args.Length);
+
+                return RedisResult.Create((RedisValue)args.Length);
+            });
+
+        var keys = Enumerable.Range(0, 1201).Select(i => $"k:{i}").Append("k:0").Append(string.Empty).ToList();
+
+        var removed = await CreateClient().RemoveAllAsync<object>(keys);
+
+        removed.Should().Be(1201);
+        calls.Should().Equal(500, 500, 201);
+        _database.Verify(d => d.KeyDeleteAsync(It.IsAny<RedisKey[]>(), It.IsAny<CommandFlags>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AddAsync_without_expiry_or_default_timeout_uses_one_minute()
+    {
+        _database
+            .Setup(d => d.StringSetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), It.IsAny<TimeSpan?>(), It.IsAny<When>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync(true);
+
+        await CreateClient().AddAsync("k", 1);
+        await CreateClient().ReplaceAsync("k", 2);
+
+        _database.Verify(d => d.StringSetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), TimeSpan.FromMinutes(1), When.Always, CommandFlags.None), Times.Exactly(2));
+    }
+
+    [Fact]
     public async Task AddIfNotExistsAsync_sets_value_only_when_missing_with_expiry()
     {
         var token = Guid.NewGuid();

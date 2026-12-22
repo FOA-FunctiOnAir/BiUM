@@ -2,7 +2,9 @@ using BiUM.Contract.Models;
 using BiUM.Core.HttpClients;
 using BiUM.Specialized.Database;
 using BiUM.Specialized.Services.DynamicApi;
+using BiUM.Tests.Helpers;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 
 namespace BiUM.Tests.DynamicApi;
@@ -16,9 +18,10 @@ internal static class DynamicApiExecutionContextTestHelper
         int? pageSize = null,
         CorrelationContext? correlation = null,
         Guid? dynamicApiId = null,
-        string connectionString = "Data Source=:memory:",
         string databaseType = DynamicApiSchemaRules.DbTypePostgresql,
-        IMemoryCache? memoryCache = null)
+        IMemoryCache? memoryCache = null,
+        bool isReadOnlyRequest = false,
+        IDynamicApiEvents? events = null)
     {
         var apiId = dynamicApiId ?? Guid.Empty;
         memoryCache ??= new MemoryCache(new MemoryCacheOptions());
@@ -33,8 +36,39 @@ internal static class DynamicApiExecutionContextTestHelper
             new DynamicApiHttp(Mock.Of<IHttpClientsService>()),
             new DynamicApiCache(apiId, null),
             new DynamicApiMemoryCache(apiId, memoryCache),
-            new DynamicApiEvents(new NoOpDynamicApiEventPublisher()),
-            connectionString,
-            databaseType);
+            events ?? new DynamicApiEvents(new NoOpDynamicApiEventPublisher()),
+            databaseType,
+            isReadOnlyRequest);
+    }
+
+    internal static SqliteTestDb CreateSqliteDb(string sharedMemoryName, TestCorrelationContextProvider? correlationProvider = null)
+    {
+        var provider = BiUMServiceFactory.BuildSqlite(
+            correlationProvider ?? new TestCorrelationContextProvider(),
+            $"{sharedMemoryName};Mode=Memory;Cache=Shared");
+        var scope = provider.CreateScope();
+
+        return new SqliteTestDb(provider, scope, scope.ServiceProvider.GetRequiredService<IDbContext>());
+    }
+
+    internal sealed class SqliteTestDb : IAsyncDisposable
+    {
+        private readonly ServiceProvider _provider;
+        private readonly IServiceScope _scope;
+
+        public SqliteTestDb(ServiceProvider provider, IServiceScope scope, IDbContext db)
+        {
+            _provider = provider;
+            _scope = scope;
+            Db = db;
+        }
+
+        public IDbContext Db { get; }
+
+        public async ValueTask DisposeAsync()
+        {
+            _scope.Dispose();
+            await _provider.DisposeAsync();
+        }
     }
 }

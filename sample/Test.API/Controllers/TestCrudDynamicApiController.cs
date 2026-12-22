@@ -195,8 +195,7 @@ public class TestCrudDynamicApiController : ApiControllerBase
             HttpType = Ids.Parameter.HttpType.Values.Get,
             ExecutionType = Ids.Parameter.DynamicApiExecutionType.Values.CSharpEf,
             RuntimePlatformType = SampleDynamicApiConstants.RuntimePlatformType,
-            SourceCode = sourceCode,
-            Compensatible = false
+            SourceCode = sourceCode
         }, cancellationToken);
 
         if (!save.Success)

@@ -58,6 +58,35 @@ public sealed class BoltCacheCleanerTests
         (await cleaner.ClearAsync()).Should().Be(0);
     }
 
+    [Fact]
+    public async Task ClearAsync_ShouldKeepRedisAdminProtectedKeys()
+    {
+        var redis = new Mock<IRedisClient>();
+        var admin = redis.As<IRedisKeyAdmin>();
+        IReadOnlyList<string>? deletedKeys = null;
+
+        admin.Setup(x => x.ScanKeysAsync("biapp:aiassistant:*", It.IsAny<int>()))
+            .ReturnsAsync(["biapp:aiassistant:run:1", "biapp:aiassistant:conversation:1", "biapp:aiassistant:knowledge-indexer-lock", "biapp:aiassistant:translation-memory:tr:1"]);
+        admin.Setup(x => x.DeleteKeysAsync(It.IsAny<IReadOnlyList<string>>()))
+            .Callback<IReadOnlyList<string>>(keys => deletedKeys = keys)
+            .ReturnsAsync(1);
+
+        var services = new ServiceCollection();
+
+        services.AddOptions();
+        services.AddSingleton(redis.Object);
+
+        var cleaner = new BoltCacheCleaner(
+            services.BuildServiceProvider(),
+            Options.Create(new BiAppOptions { Environment = BiAppEnvironments.Production, Domain = "AiAssistant" }),
+            Options.Create(new BoltCacheOptions()),
+            NullLogger<BoltCacheCleaner>.Instance);
+
+        (await cleaner.ClearAsync()).Should().Be(1);
+
+        deletedKeys.Should().BeEquivalentTo("biapp:aiassistant:translation-memory:tr:1");
+    }
+
     private static BoltCacheCleaner CreateCleaner(IRedisClient? redis, string domain, params string[] keepPatterns)
     {
         var services = new ServiceCollection();

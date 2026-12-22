@@ -12,7 +12,19 @@ public sealed class RedisAdminOptions
         "biapp:authentication:revoked-login:*",
         "bium:lock:*",
         "bium:bolt-push:*",
-        "bium:bolt-status:*"
+        "bium:bolt-status:*",
+        "bium:license-exceeded:*",
+        "biapp:subscription:quota:*",
+        "biapp:subscription:quota-user:*",
+        "biapp:authentication:app-mau:*",
+        "biapp:aiassistant:run:*",
+        "biapp:aiassistant:waiting-run:*",
+        "biapp:aiassistant:user-token:*",
+        "biapp:aiassistant:conversation:*",
+        "biapp:aiassistant:knowledge-indexer-lock",
+        "biapp:aiassistant:query-learning-lock",
+        "biapp:messaging:ai-response:*",
+        "biapp:gateway:captcha:used:*"
     ];
 }
 

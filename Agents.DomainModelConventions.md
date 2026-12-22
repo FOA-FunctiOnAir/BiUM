@@ -40,6 +40,12 @@ Store and expose **semantic** timestamps; whether values are stored in UTC is a 
 
 Avoid naming clashes: if a DTO needs a full `DateTime` “created” while the entity uses `DateOnly` + `TimeOnly`, prefer a distinct but clear name (e.g. document the DTO field as the combined audit instant) without resorting to `Utc` in the name.
 
+Value rules (see [Agents.CorrelationContext.md](Agents.CorrelationContext.md) §6b):
+
+- An **instant** (something happened at a moment: `PaidAt`, `Started`) is a `DateTime` holding **UTC** (`Kind = Utc`, PostgreSQL `timestamptz`); APIs return it as `…Z` and the client shows it in the user's time zone. Never store user wall-clock time in a `DateTime`, never use `DateTime.Now` / `SpecifyKind(..., Local)`; use `IDateTimeService.Now` (UTC) or `ToUtc(userTime)`.
+- A **calendar date** (birth date, due date, valid from/to day) is a `DateOnly` (`date` column), sent as `YYYY-MM-DD`; "today" for the user is `IDateTimeService.UserToday`, a user day as an instant range is `UserDayRangeUtc(day)`.
+- A **time of day** without a date is a `TimeOnly`.
+
 ---
 
 ## 4. Localisable strings — side table + `Column`, not `TranslationCode` on the parent

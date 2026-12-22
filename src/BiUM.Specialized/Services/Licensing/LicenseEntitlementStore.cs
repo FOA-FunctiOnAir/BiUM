@@ -15,6 +15,10 @@ public sealed class LicenseEntitlementStore
 {
     private const string MemoryKeyPrefix = "bium:license:";
 
+    private const string MissingKeyPrefix = "bium:license-missing:";
+
+    public static readonly TimeSpan MissingTtl = TimeSpan.FromSeconds(60);
+
     private readonly IMemoryCache _memoryCache;
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private readonly IRedisClient? _redisClient;
@@ -58,6 +62,7 @@ public sealed class LicenseEntitlementStore
     private async Task InvalidateAsync(string key)
     {
         _memoryCache.Remove(MemoryKeyPrefix + key);
+        _memoryCache.Remove(MissingKeyPrefix + key);
 
         if (_redisClient is null)
         {
@@ -80,6 +85,11 @@ public sealed class LicenseEntitlementStore
         if (_memoryCache.TryGetValue(MemoryKeyPrefix + key, out T? cached) && cached is not null)
         {
             return cached;
+        }
+
+        if (_memoryCache.TryGetValue(MissingKeyPrefix + key, out _))
+        {
+            return null;
         }
 
         var created = new Lazy<Task<object?>>(() => LoadAsync(key, fetch), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -115,12 +125,18 @@ public sealed class LicenseEntitlementStore
             {
                 _memoryCache.Set(MemoryKeyPrefix + key, value, LicenseCacheKeys.MemoryTtl);
             }
+            else
+            {
+                _memoryCache.Set(MissingKeyPrefix + key, true, MissingTtl);
+            }
 
             return value;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Licence data for {Key} could not be loaded", key);
+
+            _memoryCache.Set(MissingKeyPrefix + key, true, MissingTtl);
 
             return null;
         }

@@ -10,7 +10,6 @@ using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Moq;
 using Xunit;
 
 namespace BiUM.Tests.DynamicApi;
@@ -98,12 +97,12 @@ public class DynamicApiEntityCompileTests
 
         compile.Success.Should().BeTrue(compile.Error);
 
-        var cache = new DynamicApiRuntimeCache(new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+        var cache = new DynamicApiRuntimeCache();
         var handler = cache.GetOrLoad("test", compile.AssemblyBytes!, compile.EntryPointTypeName!);
 
+        await using var testDb = DynamicApiExecutionContextTestHelper.CreateSqliteDb(connectionString["Data Source=".Length..connectionString.IndexOf(';')]);
         var ctx = DynamicApiExecutionContextTestHelper.Create(
-            Mock.Of<IDbContext>(),
-            connectionString: connectionString,
+            testDb.Db,
             databaseType: DynamicApiSchemaRules.DbTypeSqlite);
 
         var result = await handler.ExecuteAsync(ctx, CancellationToken.None);
@@ -163,12 +162,12 @@ public class DynamicApiEntityCompileTests
 
         compile.Success.Should().BeTrue(compile.Error);
 
-        var cache = new DynamicApiRuntimeCache(new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+        var cache = new DynamicApiRuntimeCache();
         var handler = cache.GetOrLoad("deleted-filter", compile.AssemblyBytes!, compile.EntryPointTypeName!);
 
+        await using var testDb = DynamicApiExecutionContextTestHelper.CreateSqliteDb(connectionString["Data Source=".Length..connectionString.IndexOf(';')]);
         var ctx = DynamicApiExecutionContextTestHelper.Create(
-            Mock.Of<IDbContext>(),
-            connectionString: connectionString,
+            testDb.Db,
             databaseType: DynamicApiSchemaRules.DbTypeSqlite);
 
         var result = await handler.ExecuteAsync(ctx, CancellationToken.None);
@@ -216,8 +215,7 @@ public class DynamicApiServiceIntegrationTests
             HttpType = Ids.Parameter.HttpType.Values.Get,
             ExecutionType = Ids.Parameter.DynamicApiExecutionType.Values.CSharpEf,
             RuntimePlatformType = TestRuntimePlatformType,
-            SourceCode = $$"""return new BiUM.Contract.Models.Api.ApiResponse();""",
-            Compensatible = false
+            SourceCode = $$"""return new BiUM.Contract.Models.Api.ApiResponse();"""
         }, CancellationToken.None);
 
         save.Success.Should().BeTrue(string.Join(", ", save.Messages.Select(m => m.Code)));
@@ -235,8 +233,7 @@ public class DynamicApiServiceIntegrationTests
             SourceCode = $$"""
                 _ = ctx.Entity("{{schema}}", "ORDERS");
                 return new BiUM.Contract.Models.Api.ApiResponse();
-                """,
-            Compensatible = false
+                """
         }, CancellationToken.None);
 
         withEntity.Success.Should().BeTrue(string.Join(", ", withEntity.Messages.Select(m => m.Code)));

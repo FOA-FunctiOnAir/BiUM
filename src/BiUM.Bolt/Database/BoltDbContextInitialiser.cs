@@ -74,14 +74,14 @@ public abstract class BoltDbContextInitialiser<TBoltDbContext, TDbContext> : DbC
             ? await transactions.FirstOrDefaultAsync(x => x.Id == lastTransactionId, cancellationToken)
             : null;
 
-        var pending = await BoltTransactionQueries.Pending(transactions, lastTransaction)
-            .Select(x => x.CorrelationId)
-            .ToListAsync(cancellationToken);
+        var pending = BoltTransactionQueries.Pending(transactions, lastTransaction);
+        var pendingTransactions = await pending.CountAsync(cancellationToken);
+        var pendingGroups = pendingTransactions == 0 ? 0 : await pending.Select(x => x.CorrelationId).Distinct().CountAsync(cancellationToken);
 
         return new BoltPendingInfo
         {
-            PendingGroups = pending.Distinct().Count(),
-            PendingTransactions = pending.Count,
+            PendingGroups = pendingGroups,
+            PendingTransactions = pendingTransactions,
             LastAppliedTransactionAt = lastTransaction is null ? null : lastTransaction.Created.ToDateTime(lastTransaction.CreatedTime),
             LastError = boltStatus?.Error
         };

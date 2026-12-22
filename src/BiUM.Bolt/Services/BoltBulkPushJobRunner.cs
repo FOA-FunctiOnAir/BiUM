@@ -111,7 +111,7 @@ public sealed class BoltBulkPushJobRunner : IDisposable
 
         try
         {
-            var plan = new List<(string Name, IReadOnlyList<Guid> Ids)>();
+            var plan = new List<(string Name, int BatchSize, IReadOnlyList<Guid> Ids)>();
 
             using (var scope = _scopeFactory.CreateScope())
             {
@@ -123,7 +123,7 @@ public sealed class BoltBulkPushJobRunner : IDisposable
                 {
                     var ids = await source.GetIdsAsync(cancellationToken);
 
-                    plan.Add((source.Name, ids));
+                    plan.Add((source.Name, Math.Max(1, source.BatchSize), ids));
                 }
             }
 
@@ -131,21 +131,29 @@ public sealed class BoltBulkPushJobRunner : IDisposable
 
             await _jobStore.SaveAsync(job.ToDto(), current: false);
 
-            foreach (var (name, ids) in plan)
+            foreach (var (name, batchSize, ids) in plan)
             {
                 job.CurrentSource = name;
 
-                foreach (var id in ids)
+                foreach (var chunk in ids.Chunk(batchSize))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    using var scope = _scopeFactory.CreateScope();
+                    if (chunk.Length == 1 || !await PushChunkAsync(job, name, chunk, correlationContext, cancellationToken))
+                    {
+                        foreach (var id in chunk)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
 
-                    SetCorrelationContext(scope.ServiceProvider, correlationContext.WithCorrelationId(Guid.CreateVersion7()));
+                            using var scope = _scopeFactory.CreateScope();
 
-                    var source = scope.ServiceProvider.GetServices<IBoltPushSource>().First(s => s.Name == name);
+                            SetCorrelationContext(scope.ServiceProvider, correlationContext.WithCorrelationId(Guid.CreateVersion7()));
 
-                    await PushOneAsync(job, source, id, cancellationToken);
+                            var source = scope.ServiceProvider.GetServices<IBoltPushSource>().First(s => s.Name == name);
+
+                            await PushOneAsync(job, source, id, cancellationToken);
+                        }
+                    }
 
                     if (Stopwatch.GetElapsedTime(lastSaved) >= ProgressSaveInterval)
                     {
@@ -171,6 +179,34 @@ public sealed class BoltBulkPushJobRunner : IDisposable
             job.FinishedAt = DateTime.UtcNow;
 
             await _jobStore.SaveAsync(job.ToDto(), current: false);
+        }
+    }
+
+    private async Task<bool> PushChunkAsync(JobState job, string name, Guid[] ids, CorrelationContext correlationContext, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+
+            SetCorrelationContext(scope.ServiceProvider, correlationContext.WithCorrelationId(Guid.CreateVersion7()));
+
+            var source = scope.ServiceProvider.GetServices<IBoltPushSource>().First(s => s.Name == name);
+            var response = await source.PushBatchAsync(ids, cancellationToken);
+
+            if (!response.Success)
+            {
+                return false;
+            }
+
+            job.Processed += ids.Length;
+
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Bolt bulk push batch failed for {Source} ({Count} ids), retrying one by one.", name, ids.Length);
+
+            return false;
         }
     }
 

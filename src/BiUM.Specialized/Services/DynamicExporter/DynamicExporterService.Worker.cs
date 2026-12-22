@@ -1,4 +1,5 @@
 using BiUM.Contract.Models.Api;
+using BiUM.Core.Common.Utils;
 using BiUM.Core.Constants;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Specialized.Database;
@@ -298,7 +299,7 @@ public partial class DynamicExporterService
                 pageStart += pageRows.Count;
             }
 
-            var bytes = DynamicExportExcelWriter.WriteRows(rows);
+            var bytes = DynamicExportExcelWriter.WriteRows(rows, UserTimeZone.Current ?? UserTimeZone.Resolve(UserTimeZone.DefaultTimeZoneId));
             var fileName = $"{SanitizeFileName(request.Name)}.{request.Format}";
 
             var file = await DbContext.DomainDynamicExportFiles

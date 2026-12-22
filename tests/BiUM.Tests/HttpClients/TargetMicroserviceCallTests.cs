@@ -28,6 +28,8 @@ public sealed class TargetMicroserviceCallTests
     {
         public List<HttpRequestMessage> Requests { get; } = [];
 
+        public List<string> ClientNames { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
@@ -50,9 +52,14 @@ public sealed class TargetMicroserviceCallTests
         }
     }
 
-    private sealed class StubFactory(HttpMessageHandler handler) : IHttpClientFactory
+    private sealed class StubFactory(StubHandler handler) : IHttpClientFactory
     {
-        public HttpClient CreateClient(string name) => new(handler, false);
+        public HttpClient CreateClient(string name)
+        {
+            handler.ClientNames.Add(name);
+
+            return new(handler, false);
+        }
     }
 
     private static (HttpClientService Service, StubHandler Handler) Create()
@@ -126,6 +133,19 @@ public sealed class TargetMicroserviceCallTests
 
         call.Method.Should().Be(HttpMethod.Post);
         call.RequestUri!.ToString().Should().Be("http://education-assessment/api/base/DomainCrud/SaveDomainCrud");
+    }
+
+    [Fact]
+    public async Task CallService_ShouldUseMicroserviceClientNameAndUrlCallsHostPort()
+    {
+        var (service, handler) = Create();
+
+        var result = await service.CallService(SaveCrudServiceId, AssessmentId, new Dictionary<string, dynamic> { ["code"] = "visit" });
+
+        result.Success.Should().BeTrue();
+        handler.ClientNames.Should().Contain("configuration:80");
+        handler.ClientNames.Last().Should().StartWith("ms:");
+        handler.ClientNames.Should().OnlyContain(name => name.StartsWith("ms:") || name.EndsWith(":80"));
     }
 
     [Fact]

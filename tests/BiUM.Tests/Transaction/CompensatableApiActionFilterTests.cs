@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using System.Reflection;
 using Xunit;
@@ -18,6 +19,49 @@ namespace BiUM.Tests.Transaction;
 
 public sealed class CompensatableApiActionFilterTests
 {
+    private static DefaultHttpContext CreateHttpContext(ICrudService crud, IDynamicApiService dynamicApi, ICompensationService compensation)
+    {
+        var services = new ServiceCollection();
+
+        services.AddSingleton(crud);
+        services.AddSingleton(dynamicApi);
+        services.AddSingleton(compensation);
+
+        return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+    }
+
+    [Fact]
+    public async Task Action_without_compensatable_attribute_does_not_resolve_services()
+    {
+        var accessor = new TestCorrelationContextAccessor();
+        var filter = new CompensatableApiActionFilter(accessor);
+
+        var t = typeof(UnmarkedController);
+        var cad = new ControllerActionDescriptor
+        {
+            ControllerTypeInfo = t.GetTypeInfo(),
+            MethodInfo = t.GetMethod(nameof(UnmarkedController.Run))!,
+            ActionName = nameof(UnmarkedController.Run),
+            ControllerName = "Unmarked"
+        };
+
+        var httpContext = new DefaultHttpContext { RequestServices = new ServiceCollection().BuildServiceProvider() };
+        var actionContext = new ActionContext(httpContext, new RouteData(), cad);
+        var controllerStub = new object();
+        var executing = new ActionExecutingContext(actionContext, [], new Dictionary<string, object?>(), controllerStub);
+
+        var called = false;
+        await filter.OnActionExecutionAsync(executing, () =>
+        {
+            called = true;
+
+            return Task.FromResult(new ActionExecutedContext(actionContext, [], controllerStub));
+        });
+
+        called.Should().BeTrue();
+        httpContext.Items.Should().NotContainKey(CompensatableApiActionFilter.CompensationSessionIdItemsKey);
+    }
+
     [Fact]
     public async Task Non_controller_action_descriptor_calls_next_without_touching_compensation()
     {
@@ -26,9 +70,9 @@ public sealed class CompensatableApiActionFilterTests
         var dynamicApi = new Mock<IDynamicApiService>(MockBehavior.Strict);
         var compensation = new Mock<ICompensationService>(MockBehavior.Strict);
 
-        var filter = new CompensatableApiActionFilter(accessor, crud.Object, dynamicApi.Object, compensation.Object);
+        var filter = new CompensatableApiActionFilter(accessor);
 
-        var httpContext = new DefaultHttpContext();
+        var httpContext = CreateHttpContext(crud.Object, dynamicApi.Object, compensation.Object);
         var actionContext = new ActionContext(httpContext, new RouteData(), new ActionDescriptor());
         var controllerStub = new object();
         var executing = new ActionExecutingContext(
@@ -63,7 +107,7 @@ public sealed class CompensatableApiActionFilterTests
         var dynamicApi = new Mock<IDynamicApiService>(MockBehavior.Strict);
         var compensation = new Mock<ICompensationService>(MockBehavior.Strict);
 
-        var filter = new CompensatableApiActionFilter(accessor, crud.Object, dynamicApi.Object, compensation.Object);
+        var filter = new CompensatableApiActionFilter(accessor);
 
         var t = typeof(MarkedCompensatableController);
         var cad = new ControllerActionDescriptor
@@ -74,7 +118,7 @@ public sealed class CompensatableApiActionFilterTests
             ControllerName = nameof(MarkedCompensatableController)
         };
 
-        var httpContext = new DefaultHttpContext();
+        var httpContext = CreateHttpContext(crud.Object, dynamicApi.Object, compensation.Object);
         var actionContext = new ActionContext(httpContext, new RouteData(), cad);
         var controllerStub = new object();
         var executing = new ActionExecutingContext(
@@ -117,7 +161,7 @@ public sealed class CompensatableApiActionFilterTests
             .Setup(c => c.CommitSessionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
-        var filter = new CompensatableApiActionFilter(accessor, crud.Object, dynamicApi.Object, compensation.Object);
+        var filter = new CompensatableApiActionFilter(accessor);
 
         var t = typeof(MarkedCompensatableController);
         var cad = new ControllerActionDescriptor
@@ -128,7 +172,7 @@ public sealed class CompensatableApiActionFilterTests
             ControllerName = nameof(MarkedCompensatableController)
         };
 
-        var httpContext = new DefaultHttpContext();
+        var httpContext = CreateHttpContext(crud.Object, dynamicApi.Object, compensation.Object);
         var actionContext = new ActionContext(httpContext, new RouteData(), cad);
         var controllerStub = new object();
         var executing = new ActionExecutingContext(
@@ -152,5 +196,10 @@ public sealed class CompensatableApiActionFilterTests
     public sealed class MarkedCompensatableController : ControllerBase
     {
         public IActionResult Post() => Ok();
+    }
+
+    public sealed class UnmarkedController : ControllerBase
+    {
+        public IActionResult Run() => Ok();
     }
 }

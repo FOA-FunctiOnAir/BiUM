@@ -8,6 +8,8 @@ namespace BiUM.Specialized.Interceptors;
 
 public sealed class LazyTransactionBeginInterceptor : SaveChangesInterceptor
 {
+    public bool CaptureStackTrace { get; set; }
+
     public string? LastBeginStackTrace { get; private set; }
 
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
@@ -36,7 +38,10 @@ public sealed class LazyTransactionBeginInterceptor : SaveChangesInterceptor
 
         context.Database.BeginTransaction();
 
-        LastBeginStackTrace = Environment.StackTrace;
+        if (CaptureStackTrace)
+        {
+            LastBeginStackTrace = Environment.StackTrace;
+        }
     }
 
     private async Task BeginIfNeededAsync(DbContext? context, CancellationToken cancellationToken)
@@ -48,6 +53,9 @@ public sealed class LazyTransactionBeginInterceptor : SaveChangesInterceptor
 
         await context.Database.BeginTransactionAsync(cancellationToken);
 
-        LastBeginStackTrace = Environment.StackTrace;
+        if (CaptureStackTrace)
+        {
+            LastBeginStackTrace = Environment.StackTrace;
+        }
     }
 }

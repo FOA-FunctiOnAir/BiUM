@@ -1,4 +1,5 @@
 using BiUM.Contract.Models.Api;
+using BiUM.Core.MessageBroker;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,8 +16,22 @@ public sealed class DynamicApiEvents : IDynamicApiEvents
     }
 
     public Task<ApiResponse> PublishAsync(Guid eventId, CancellationToken cancellationToken = default) =>
-        _eventPublisher.PublishAsync(eventId, cancellationToken);
+        PublishAfterCommitAsync(() => _eventPublisher.PublishAsync(eventId, CancellationToken.None), cancellationToken);
 
     public Task<ApiResponse> PublishAsync(string eventCode, CancellationToken cancellationToken = default) =>
-        _eventPublisher.PublishAsync(eventCode, cancellationToken);
+        PublishAfterCommitAsync(() => _eventPublisher.PublishAsync(eventCode, CancellationToken.None), cancellationToken);
+
+    private static async Task<ApiResponse> PublishAfterCommitAsync(Func<Task<ApiResponse>> publish, CancellationToken cancellationToken)
+    {
+        if (AfterCommitEventScope.Current is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            return await publish();
+        }
+
+        await AfterCommitEventScope.RunAfterCommitAsync(publish);
+
+        return new ApiResponse();
+    }
 }

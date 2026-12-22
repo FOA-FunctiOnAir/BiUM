@@ -15,6 +15,7 @@ public class RabbitMqOptions
     public string? Prefix { get; set; }
     public int ChannelPoolCapacity { get; set; } = 100;
     public int MaxRetryCount { get; set; } = 3;
+    public int[]? RetryDelaysSeconds { get; set; }
     public bool DeadLetterQueueEnabled { get; set; }
     public int NetworkRecoveryIntervalSeconds { get; set; } = 5;
     public ushort PrefetchCount { get; set; } = 100;

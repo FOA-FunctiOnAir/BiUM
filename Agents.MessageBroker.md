@@ -254,6 +254,9 @@ public class CustomerEventHandler : IEntityEventHandler<CustomerEventModel>
 
 - Sabitler (sınıf içi): dead letter exchange **`common.dlx`**, retry header’ları (`x-retry-count`, `x-original-queue`, `x-failure-reason`, `x-failure-timestamp`).
 - Tüketici kanalı, yeniden deneme ve DLX mantığı **`RabbitMQClient`** ile aynı dosyada; değişiklikte tam sınıfı okuyun.
+- **Gecikmeli yeniden deneme** (`RabbitMQRetryPolicy`): handler hata verirse mesaj `x-retry-count` bir artırılıp hemen aynı kuyruğa değil, gecikme seviyesinin fanout exchange'ine yayınlanır (routing key = orijinal kuyruk adı) ve ack'lenir. Seviye kuyruğu `common.retry.{gecikme}s` (`x-message-ttl` = gecikme, `x-dead-letter-exchange` = `""`); TTL bitince mesaj default exchange üzerinden orijinal routing key ile yani orijinal kuyruğa döner. Ad gecikmeyi taşıdığı için farklı ms'ler farklı gecikme kullansa da `PRECONDITION_FAILED` olmaz; exchange/kuyruk/bind her tüketici başlangıcında idempotent tanımlanır (`DeclareRetryTopologyAsync`, prefix uygulanmaz, `common.dlx` gibi).
+- Ayarlar: `RabbitMQOptions:<profil>:RetryDelaysSeconds` (varsayılan `[5, 30, 120]`), `MaxRetryCount` (varsayılan 3) toplam deneme sayısıdır. n. deneme `RetryDelaysSeconds[n-1]` gecikmesini kullanır; dizi kısaysa son değer tekrar edilir; `0` gecikme eski davranıştır (default exchange ile hemen aynı kuyruğa). `MaxRetryCount` aşılınca mevcut yol: `DeadLetterQueueEnabled` ise `common.dlx` → `{queue}.dlq`, değilse `BasicNack(requeue: false)`.
+- Tüm tüketici kuyrukları (olay, broadcast, hub, entity event, batch) durable / exclusive olmayan kuyruklardır; gecikmeli dönüş hepsinde güvenlidir. Toplu tüketimde tek tek denemede de başarısız olan her mesaj aynı yoldan geçer. Broadcast kuyruğundan dönen mesaj yalnız kendi kuyruğuna döner, diğer abonelere tekrar gitmez.
 
 ## 7. Çekirdek olay türleri
 

@@ -1,23 +1,33 @@
+using BiUM.Core.Common.Utils;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Spreadsheet;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace BiUM.Specialized.Services.DynamicExporter;
 
-public static class DynamicExportExcelWriter
+public static partial class DynamicExportExcelWriter
 {
-    public static byte[] WriteRows(IReadOnlyList<IDictionary<string, object?>> rows)
+    private const uint DateStyleIndex = 1;
+    private const uint DateTimeStyleIndex = 2;
+    private const uint ExcelShortDateFormatId = 14;
+    private const uint ExcelDateTimeFormatId = 22;
+
+    public static byte[] WriteRows(IReadOnlyList<IDictionary<string, object?>> rows, TimeZoneInfo? timeZone = null)
     {
         using var stream = new MemoryStream();
         using (var document = SpreadsheetDocument.Create(stream, SpreadsheetDocumentType.Workbook))
         {
             var workbookPart = document.AddWorkbookPart();
             workbookPart.Workbook = new Workbook();
+            var stylesPart = workbookPart.AddNewPart<WorkbookStylesPart>();
+            stylesPart.Stylesheet = CreateStylesheet();
             var worksheetPart = workbookPart.AddNewPart<WorksheetPart>();
             var sheetData = new SheetData();
             worksheetPart.Worksheet = new Worksheet(sheetData);
@@ -57,7 +67,7 @@ public static class DynamicExportExcelWriter
                 foreach (var column in columns)
                 {
                     row.TryGetValue(column, out var value);
-                    dataRow.Append(CreateTextCell(GetColumnName(colIndex++) + rowIndex, FormatCellValue(value)));
+                    dataRow.Append(CreateValueCell(GetColumnName(colIndex++) + rowIndex, value, timeZone));
                 }
 
                 sheetData.Append(dataRow);
@@ -120,6 +130,64 @@ public static class DynamicExportExcelWriter
 
         return dict;
     }
+
+    private static Cell CreateValueCell(string cellReference, object? value, TimeZoneInfo? timeZone)
+    {
+        switch (value)
+        {
+            case DateTime dateTime:
+                return CreateDateCell(cellReference, UserTimeZone.ToUserTime(dateTime, timeZone), DateTimeStyleIndex);
+            case DateTimeOffset dateTimeOffset:
+                return CreateDateCell(cellReference, UserTimeZone.ToUserTime(dateTimeOffset, timeZone), DateTimeStyleIndex);
+            case DateOnly dateOnly:
+                return CreateDateCell(cellReference, dateOnly.ToDateTime(TimeOnly.MinValue), DateStyleIndex);
+        }
+
+        if (value is string text)
+        {
+            if (DateOnlyPattern().IsMatch(text) && DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+            {
+                return CreateDateCell(cellReference, date.ToDateTime(TimeOnly.MinValue), DateStyleIndex);
+            }
+
+            if (DateTimePattern().IsMatch(text) && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant))
+            {
+                return CreateDateCell(cellReference, UserTimeZone.ToUserTime(instant.UtcDateTime, timeZone), DateTimeStyleIndex);
+            }
+        }
+
+        return CreateTextCell(cellReference, FormatCellValue(value));
+    }
+
+    private static Cell CreateDateCell(string cellReference, DateTime value, uint styleIndex)
+    {
+        return new Cell
+        {
+            CellReference = cellReference,
+            StyleIndex = styleIndex,
+            CellValue = new CellValue(value.ToOADate().ToString(CultureInfo.InvariantCulture))
+        };
+    }
+
+    private static Stylesheet CreateStylesheet()
+    {
+        return new Stylesheet(
+            new Fonts(new Font()) { Count = 1 },
+            new Fills(new Fill(new PatternFill { PatternType = PatternValues.None }), new Fill(new PatternFill { PatternType = PatternValues.Gray125 })) { Count = 2 },
+            new Borders(new Border()) { Count = 1 },
+            new CellStyleFormats(new CellFormat()) { Count = 1 },
+            new CellFormats(
+                new CellFormat(),
+                new CellFormat { NumberFormatId = ExcelShortDateFormatId, ApplyNumberFormat = true },
+                new CellFormat { NumberFormatId = ExcelDateTimeFormatId, ApplyNumberFormat = true })
+            { Count = 3 });
+    }
+
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}$")]
+    private static partial Regex DateOnlyPattern();
+
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})?$")]
+    private static partial Regex DateTimePattern();
 
     private static Cell CreateTextCell(string cellReference, string? text)
     {

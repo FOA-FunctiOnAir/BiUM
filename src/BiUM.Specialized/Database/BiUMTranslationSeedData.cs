@@ -104,6 +104,20 @@ internal static class BiUMTranslationSeedData
             new(Guid.Parse("01a25592-1a87-75ce-8c96-de5013e8bd8a"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Informe um padrão válido para exclusão em massa; padrões compostos apenas por * ou ? não são permitidos."),
             new(Guid.Parse("01a25592-1a87-74f1-9235-754ebf0b18f2"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Ommaviy o'chirish uchun to'g'ri shablon kiriting; faqat * yoki ? dan iborat shablonlarga ruxsat berilmaydi."),
             new(Guid.Parse("01a25592-1a87-7d05-b692-4916eba26b54"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Kütləvi silmə üçün düzgün şablon daxil edin; yalnız * və ya ? -dən ibarət şablonlara icazə verilmir.")
+        ]),
+        new(Guid.Parse("01a2965a-fd35-745a-a679-b8667e2b3a0b"), "dynamic_api_code_already_exists",
+        [
+            new(Guid.Parse("01a2965a-fd35-758f-9664-476b92a03944"), Guid.Parse("c7b4e773-c3c7-5923-a931-d3f3d6fc66d3"), "Bu kod başka bir Dynamic API tarafından kullanılıyor."),
+            new(Guid.Parse("01a2965a-fd35-77e1-93e9-8e0b8a0d33e8"), Guid.Parse("cb22c1d7-bd52-5dd9-8b31-0031b4a53880"), "This code is already used by another Dynamic API."),
+            new(Guid.Parse("01a2965a-fd35-7d4c-a761-92eb43bac329"), Guid.Parse("df56d15e-ba49-53d3-b950-c4ce9df0e661"), "هذا الرمز مستخدم بالفعل من قبل واجهة Dynamic API أخرى."),
+            new(Guid.Parse("01a2965a-fd35-70c8-925b-e48868e83bb9"), Guid.Parse("1b4f36bb-08a8-4e86-a6d2-3a3f09a71bb3"), "Dieser Code wird bereits von einer anderen Dynamic API verwendet."),
+            new(Guid.Parse("01a2965a-fd35-705a-8630-c5001fffc902"), Guid.Parse("6c2c103f-fe48-44fa-96b0-f1c4573eb66a"), "Этот код уже используется другим Dynamic API."),
+            new(Guid.Parse("01a2965a-fd35-7cf0-bf0e-f663a5fc8d8c"), Guid.Parse("aaa632ff-d69e-46c3-844b-7ea88e229d46"), "此代码已被另一个 Dynamic API 使用。"),
+            new(Guid.Parse("01a2965a-fd35-7f6e-a0ea-647958c188d0"), Guid.Parse("4759c07d-9e22-44bd-ade4-fca41b1b5831"), "Este código ya lo utiliza otra Dynamic API."),
+            new(Guid.Parse("01a2965a-fd35-7c67-ba3c-66ed984ada8d"), Guid.Parse("4c535b36-8f76-4b95-a7a8-8dfab562a216"), "Ce code est déjà utilisé par une autre Dynamic API."),
+            new(Guid.Parse("01a2965a-fd35-7516-9342-ea8d2ed21d2a"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Este código já é usado por outra Dynamic API."),
+            new(Guid.Parse("01a2965a-fd35-7b70-bef3-afb6f22d7727"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Bu kod boshqa Dynamic API tomonidan allaqachon ishlatilmoqda."),
+            new(Guid.Parse("01a2965a-fd35-7308-82d5-509aa8d5b4b6"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Bu kod artıq başqa Dynamic API tərəfindən istifadə olunur.")
         ])
     ];
 }

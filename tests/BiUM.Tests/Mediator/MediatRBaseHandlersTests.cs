@@ -98,7 +98,7 @@ public sealed class MediatRBaseHandlersTests
 
         var entry = Assert.Single(logger.Entries);
 
-        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.Equal(LogLevel.Debug, entry.Level);
         Assert.StartsWith($"EA Request: {nameof(TestQuery)}", entry.Message, StringComparison.Ordinal);
     }
 

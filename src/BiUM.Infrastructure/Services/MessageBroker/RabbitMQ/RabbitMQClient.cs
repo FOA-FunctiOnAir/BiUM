@@ -947,6 +947,8 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IRabbitMQConsumerSupervi
 
         await DeclareDeadLetterQueueAsync(channel, queueName, queueArguments, cancellationToken);
 
+        await DeclareRetryTopologyAsync(channel, cancellationToken);
+
         await channel.BasicConsumeAsync(
             queue: queueName,
             autoAck: false,
@@ -1006,6 +1008,8 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IRabbitMQConsumerSupervi
         batch.StartTimer(batchWindow, ex => _logger.LogError(ex, "Batch flush failed for {EventType}", eventType.Name));
 
         await DeclareDeadLetterQueueAsync(channel, queueName, queueArguments, cancellationToken);
+
+        await DeclareRetryTopologyAsync(channel, cancellationToken);
 
         await channel.BasicConsumeAsync(
             queue: queueName,
@@ -1148,7 +1152,40 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IRabbitMQConsumerSupervi
             cancellationToken: cancellationToken);
     }
 
-    private async Task HandleMessageErrorAsync(
+    private async Task DeclareRetryTopologyAsync(IChannel channel, CancellationToken cancellationToken)
+    {
+        foreach (var delaySeconds in RabbitMQRetryPolicy.GetUsedDelaysSeconds(_rabbitMqOptions))
+        {
+            var retryName = RabbitMQRetryPolicy.GetRetryName(delaySeconds);
+
+            await channel.ExchangeDeclareAsync(
+                exchange: retryName,
+                type: ExchangeType.Fanout,
+                durable: true,
+                autoDelete: false,
+                cancellationToken: cancellationToken);
+
+            await channel.QueueDeclareAsync(
+                queue: retryName,
+                durable: true,
+                exclusive: false,
+                autoDelete: false,
+                arguments: new Dictionary<string, object?>
+                {
+                    ["x-message-ttl"] = delaySeconds * 1000,
+                    ["x-dead-letter-exchange"] = string.Empty
+                },
+                cancellationToken: cancellationToken);
+
+            await channel.QueueBindAsync(
+                queue: retryName,
+                exchange: retryName,
+                routingKey: string.Empty,
+                cancellationToken: cancellationToken);
+        }
+    }
+
+    internal async Task HandleMessageErrorAsync(
         IChannel channel,
         ulong deliveryTag,
         IReadOnlyBasicProperties basicProperties,
@@ -1222,20 +1259,25 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IRabbitMQConsumerSupervi
                 Persistent = true
             };
 
-            SetRetryCount(properties, retryCount + 1);
+            var retryNumber = retryCount + 1;
+            var delaySeconds = RabbitMQRetryPolicy.GetDelaySeconds(_rabbitMqOptions, retryNumber);
+
+            SetRetryCount(properties, retryNumber);
 
             await channel.BasicPublishAsync(
-                exchange: string.Empty,
+                exchange: delaySeconds > 0 ? RabbitMQRetryPolicy.GetRetryName(delaySeconds) : string.Empty,
                 routingKey: queueName,
                 mandatory: false,
                 basicProperties: properties,
-                body: body, cancellationToken: cancellationToken);
+                body: body,
+                cancellationToken: cancellationToken);
 
             await channel.BasicAckAsync(deliveryTag, multiple: false, cancellationToken: cancellationToken);
 
-            _logger.LogInformation("Message requeued (retry {RetryCount}/{MaxRetryCount}). Queue: {Queue}",
-                retryCount + 1,
+            _logger.LogWarning("Message scheduled for retry {RetryCount}/{MaxRetryCount} in {DelaySeconds} s. Queue: {Queue}",
+                retryNumber,
                 _rabbitMqOptions.MaxRetryCount,
+                delaySeconds,
                 queueName);
         }
     }

@@ -15,6 +15,8 @@ public interface IDateTimeService
     public DateTime UserNow { get; }
     public DateOnly UserToday { get; }
 
+    public (DateTime StartUtc, DateTime EndUtc) UserDayRangeUtc(DateOnly day);
+
     public DateTime ToUserTime(DateTime utc);
     public DateTime ToUserTime(DateTimeOffset value);
     public DateTime ToUtc(DateTime userTime);

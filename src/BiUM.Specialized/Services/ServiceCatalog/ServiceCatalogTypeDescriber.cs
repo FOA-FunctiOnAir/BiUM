@@ -19,8 +19,6 @@ internal static class ServiceCatalogTypeDescriber
 
     private static readonly HashSet<string> IgnoredBasePropertyNames = new(StringComparer.Ordinal) { "Test" };
 
-    private static readonly NullabilityInfoContext NullabilityContext = new();
-
     public static string ToPropertyName(string name) => JsonNamingPolicy.CamelCase.ConvertName(name);
 
     public static ServiceCatalogPropertyDto Describe(string name, Type type, string source, bool isNullable)
@@ -153,7 +151,7 @@ internal static class ServiceCatalogTypeDescriber
             return Nullable.GetUnderlyingType(property.PropertyType) is not null;
         }
 
-        return NullabilityContext.Create(property).ReadState == NullabilityState.Nullable;
+        return new NullabilityInfoContext().Create(property).ReadState == NullabilityState.Nullable;
     }
 
     private static string MapClrType(Type type)

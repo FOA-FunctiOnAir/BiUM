@@ -1,8 +1,12 @@
 using BiUM.Contract.Enums;
 using BiUM.Contract.Models.Api;
 using BiUM.Core.Constants;
+using BiUM.Core.Database;
+using BiUM.Core.Locking;
 using BiUM.Infrastructure.Common.Models;
+using BiUM.Specialized.Services.Crud;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -58,80 +62,24 @@ public partial class DynamicApiService
                 response,
                 cancellationToken))
         {
-            domainDynamicApi.CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Failed;
-            domainDynamicApi.CompileError = string.Join("; ", response.Messages.Select(m => m.Message));
-            _ = DbContext.DomainDynamicApis.Update(domainDynamicApi);
-            _ = await DbContext.SaveChangesAsync(cancellationToken);
+            await PersistCompileFailureAsync(domainDynamicApi.Id, string.Join("; ", response.Messages.Select(m => m.Message)), cancellationToken);
             await AddMessage(response, "dynamic_api_compile_failed", cancellationToken);
 
             return response;
         }
 
-        var parseResult = DynamicApiEntityParser.Parse(domainDynamicApi.SourceCode);
-        var additionalSources = new List<string>();
-        var usesDynamicTables = parseResult.TableReferences.Count > 0;
+        var compile = await CompileSourceAsync(domainDynamicApi.Code, domainDynamicApi.Id, domainDynamicApi.SourceCode, response, cancellationToken);
 
-        if (usesDynamicTables)
+        if (compile is null)
         {
-            var created = await CreateIntrospectorAsync(cancellationToken);
-
-            if (created is null)
-            {
-                await AddMessage(response, "dynamic_api_table_introspection_failed", cancellationToken);
-
-                return response;
-            }
-
-            var entityModels = new List<(DynamicApiTableReference Reference, IReadOnlyList<DynamicApiColumnMetadata> Columns)>();
-
-            foreach (var reference in parseResult.TableReferences)
-            {
-                var columns = await created.GetColumnsAsync(
-                    reference.Schema,
-                    reference.TableName,
-                    cancellationToken);
-
-                if (columns.Count == 0)
-                {
-                    await AddMessage(response, "dynamic_api_table_introspection_failed", cancellationToken);
-
-                    return response;
-                }
-
-                entityModels.Add((reference, columns));
-                additionalSources.Add(DynamicApiEntityCodegen.GenerateEntitySource(reference, columns));
-            }
-
-            additionalSources.Add(DynamicApiEntityCodegen.GenerateDbContextSource(entityModels));
-            additionalSources.Add(DynamicApiEntityCodegen.GenerateDbContextFactorySource());
+            return response;
         }
 
-        var domainDbContextTypeFullName = usesDynamicTables ? null : DbContext.GetType().FullName;
-
-        var preparedSource = DynamicApiHandlerSourceNormalizer.PrepareForCompile(
-            domainDynamicApi.SourceCode,
-            domainDbContextTypeFullName,
-            usesDynamicTables);
-
-        var transformedSource = usesDynamicTables
-            ? DynamicApiSourceTransformer.Transform(preparedSource, parseResult.TableReferences)
-            : preparedSource;
-
-        var compileResult = DynamicApiCompiler.Compile(new DynamicApiCompileRequest
-        {
-            HandlerSourceCode = transformedSource,
-            TypeNameSeed = $"{domainDynamicApi.Code}_{domainDynamicApi.Id:N}",
-            UsesDynamicTables = usesDynamicTables,
-            DomainDbContextTypeFullName = domainDbContextTypeFullName,
-            AdditionalSourceFiles = additionalSources
-        });
+        var compileResult = compile.Result;
 
         if (!compileResult.Success)
         {
-            domainDynamicApi.CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Failed;
-            domainDynamicApi.CompileError = compileResult.Error;
-            _ = DbContext.DomainDynamicApis.Update(domainDynamicApi);
-            _ = await DbContext.SaveChangesAsync(cancellationToken);
+            await PersistCompileFailureAsync(domainDynamicApi.Id, compileResult.Error ?? string.Empty, cancellationToken);
             await AddMessage(response, "dynamic_api_compile_failed", cancellationToken);
             response.AddMessage(new ResponseMessage
             {
@@ -177,6 +125,9 @@ public partial class DynamicApiService
 
         domainDynamicApi.CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Success;
         domainDynamicApi.CompileError = null;
+        domainDynamicApi.Compensatible =
+            domainDynamicApi.HttpType != Ids.Parameter.HttpType.Values.Get &&
+            (compileResult.UsesCompensatableEntities || compile.UsesCompensatableTables);
 
         _ = DbContext.DomainDynamicApiVersions.Add(version);
         _ = DbContext.DomainDynamicApis.Update(domainDynamicApi);
@@ -196,10 +147,274 @@ public partial class DynamicApiService
             return response;
         }
 
-        _runtimeCache.Invalidate(BuildCacheKey(domainDynamicApi.Code, version.Version));
         _ = await DbContext.SaveChangesAsync(cancellationToken);
 
+        _runtimeCache.InvalidateByPrefix(BuildCacheKeyPrefix(domainDynamicApi.Id));
+        await InvalidateCompensationDynamicApiCacheAsync(domainDynamicApi.Code);
+
         return response;
+    }
+
+    private sealed record DynamicApiCompileOutcome(DynamicApiCompileResult Result, bool UsesCompensatableTables);
+
+    private async Task<DynamicApiCompileOutcome?> CompileSourceAsync(
+        string code,
+        Guid dynamicApiId,
+        string sourceCode,
+        ApiResponse response,
+        CancellationToken cancellationToken)
+    {
+        var parseResult = DynamicApiEntityParser.Parse(sourceCode);
+        var additionalSources = new List<string>();
+        var usesDynamicTables = parseResult.TableReferences.Count > 0;
+
+        if (usesDynamicTables)
+        {
+            var created = await CreateIntrospectorAsync(cancellationToken);
+
+            if (created is null)
+            {
+                await AddMessage(response, "dynamic_api_table_introspection_failed", cancellationToken);
+
+                return null;
+            }
+
+            var entityModels = new List<(DynamicApiTableReference Reference, IReadOnlyList<DynamicApiColumnMetadata> Columns)>();
+
+            foreach (var reference in parseResult.TableReferences)
+            {
+                var columns = await created.GetColumnsAsync(
+                    reference.Schema,
+                    reference.TableName,
+                    cancellationToken);
+
+                if (columns.Count == 0)
+                {
+                    await AddMessage(response, "dynamic_api_table_introspection_failed", cancellationToken);
+
+                    return null;
+                }
+
+                entityModels.Add((reference, columns));
+                additionalSources.Add(DynamicApiEntityCodegen.GenerateEntitySource(reference, columns));
+            }
+
+            additionalSources.Add(DynamicApiEntityCodegen.GenerateDbContextSource(entityModels));
+            additionalSources.Add(DynamicApiEntityCodegen.GenerateDbContextFactorySource());
+        }
+
+        var domainDbContextTypeFullName = usesDynamicTables ? null : DbContext.GetType().FullName;
+
+        var preparedSource = DynamicApiHandlerSourceNormalizer.PrepareForCompile(
+            sourceCode,
+            domainDbContextTypeFullName,
+            usesDynamicTables);
+
+        var transformedSource = usesDynamicTables
+            ? DynamicApiSourceTransformer.Transform(preparedSource, parseResult.TableReferences)
+            : preparedSource;
+
+        var compileResult = DynamicApiCompiler.Compile(new DynamicApiCompileRequest
+        {
+            HandlerSourceCode = transformedSource,
+            TypeNameSeed = $"{code}_{dynamicApiId:N}",
+            UsesDynamicTables = usesDynamicTables,
+            DomainDbContextTypeFullName = domainDbContextTypeFullName,
+            AdditionalSourceFiles = additionalSources
+        });
+
+        var usesCompensatableTables = usesDynamicTables && await ReferencesCompensatableCrudTableAsync(parseResult.TableReferences, cancellationToken);
+
+        return new DynamicApiCompileOutcome(compileResult, usesCompensatableTables);
+    }
+
+    private async Task<bool> ReferencesCompensatableCrudTableAsync(
+        IReadOnlyList<DynamicApiTableReference> references,
+        CancellationToken cancellationToken)
+    {
+        var tableNames = references
+            .Where(r => r.Schema.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
+            .Select(r => r.TableName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (tableNames.Count == 0)
+        {
+            return false;
+        }
+
+        var cruds = await DbContext.DomainCruds
+            .AsNoTracking()
+            .Where(c => c.Compensatible && tableNames.Contains(c.TableName))
+            .Select(c => new { c.ApplicationId, c.TenantId, c.TableName })
+            .ToListAsync(cancellationToken);
+
+        return cruds.Any(c => references.Any(r =>
+            string.Equals(r.TableName, c.TableName, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(r.Schema, CrudSchemaHelper.ResolveSchema(c.ApplicationId, c.TenantId), StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private Task PersistCompileFailureAsync(Guid dynamicApiId, string error, CancellationToken cancellationToken) =>
+        RunInSeparateUnitOfWorkAsync(
+            async service =>
+            {
+                var definition = await service.DbContext.DomainDynamicApis.FirstOrDefaultAsync(x => x.Id == dynamicApiId, cancellationToken);
+
+                if (definition is null)
+                {
+                    return;
+                }
+
+                definition.CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Failed;
+                definition.CompileError = error;
+
+                _ = await service.DbContext.SaveChangesAsync(cancellationToken);
+            },
+            cancellationToken);
+
+    private async Task<DynamicApiRuntimeVersion?> RecompileInSeparateUnitOfWorkAsync(DynamicApiRuntimeVersion failed, CancellationToken cancellationToken)
+    {
+        var lockName = $"dynamic-api-recompile:{failed.Id:N}";
+        var distributedLock = _serviceProvider.GetService<IDistributedLock>();
+        IDistributedLockHandle? handle = null;
+        SemaphoreSlim? localLock = null;
+
+        if (distributedLock is not null)
+        {
+            handle = await distributedLock.AcquireAsync(lockName, TimeSpan.FromMinutes(2), cancellationToken)
+                ?? throw new TimeoutException("dynamic_api_recompile_lock_timeout");
+        }
+        else
+        {
+            localLock = _localRecompileLocks.GetOrAdd(lockName, static _ => new SemaphoreSlim(1, 1));
+            await localLock.WaitAsync(cancellationToken);
+        }
+
+        try
+        {
+            DynamicApiRuntimeVersion? outcome = null;
+
+            await RunInSeparateUnitOfWorkAsync(
+                async service => outcome = await service.RecompileStoredVersionAsync(failed, cancellationToken),
+                cancellationToken);
+
+            _runtimeCache.Invalidate(BuildCacheKey(failed));
+
+            return outcome;
+        }
+        finally
+        {
+            if (handle is not null)
+            {
+                await handle.DisposeAsync();
+            }
+
+            _ = localLock?.Release();
+        }
+    }
+
+    internal async Task<DynamicApiRuntimeVersion?> RecompileStoredVersionAsync(DynamicApiRuntimeVersion failed, CancellationToken cancellationToken)
+    {
+        var version = await DbContext.DomainDynamicApiVersions
+            .Include(v => v.DynamicApi)
+            .FirstOrDefaultAsync(v => v.Id == failed.Id, cancellationToken);
+
+        if (version is null)
+        {
+            return null;
+        }
+
+        if (version.CompiledAssembly is not null && version.AssemblyHash != failed.AssemblyHash)
+        {
+            return ToRuntimeVersion(version);
+        }
+
+        var response = new ApiResponse();
+        var compile = await CompileSourceAsync(version.Code, version.DynamicApiId, version.SourceCode, response, cancellationToken);
+
+        if (compile is null || !compile.Result.Success)
+        {
+            var error = compile?.Result.Error ?? string.Join("; ", response.Messages.Select(m => m.Message));
+
+            version.CompiledAssembly = null;
+            version.AssemblyHash = null;
+            version.EntryPointTypeName = null;
+            version.DynamicApi.CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Failed;
+            version.DynamicApi.CompileError = $"dynamic_api_republish_required: {error}";
+
+            _ = await DbContext.SaveChangesAsync(cancellationToken);
+
+            return null;
+        }
+
+        version.CompiledAssembly = compile.Result.AssemblyBytes;
+        version.AssemblyHash = compile.Result.AssemblyHash;
+        version.EntryPointTypeName = compile.Result.EntryPointTypeName;
+
+        _ = await DbContext.SaveChangesAsync(cancellationToken);
+
+        return ToRuntimeVersion(version);
+    }
+
+    private static DynamicApiRuntimeVersion ToRuntimeVersion(DomainDynamicApiVersion version) =>
+        new(
+            version.Id,
+            version.DynamicApiId,
+            version.Version,
+            version.HttpType,
+            version.EntryPointTypeName,
+            version.AssemblyHash,
+            version.CompiledAssembly is not null);
+
+    private async Task RunInSeparateUnitOfWorkAsync(Func<DynamicApiService, Task> action, CancellationToken cancellationToken)
+    {
+        var scopeFactory = _serviceProvider.GetService<IServiceScopeFactory>();
+
+        if (scopeFactory is null)
+        {
+            await action(this);
+
+            return;
+        }
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+
+        if (scope.ServiceProvider.GetService<IDynamicApiService>() is not DynamicApiService service)
+        {
+            await action(this);
+
+            return;
+        }
+
+        var runner = scope.ServiceProvider.GetService<ITransactionalUnitOfWorkRunner>();
+
+        if (runner is not null)
+        {
+            await runner.RunAsync(() => action(service), cancellationToken);
+
+            return;
+        }
+
+        var database = service.DbContext.Database;
+
+        try
+        {
+            await action(service);
+
+            if (database.CurrentTransaction is { } transaction)
+            {
+                await transaction.CommitAsync(CancellationToken.None);
+            }
+        }
+        catch
+        {
+            if (database.CurrentTransaction is { } transaction)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+
+            throw;
+        }
     }
 
     protected virtual async Task<ApiResponse> SaveDynamicApiServicesAsync(
@@ -241,5 +456,4 @@ public partial class DynamicApiService
         return response;
     }
 
-    private static string BuildCacheKey(string code, int version) => $"dynamic-api:{code}:{version}";
 }

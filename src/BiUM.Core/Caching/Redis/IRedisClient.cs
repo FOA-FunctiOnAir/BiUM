@@ -15,7 +15,7 @@ public interface IRedisClient : IDisposable
     Task AddAllAsync<T>(IReadOnlyDictionary<string, T> items, TimeSpan expiresIn);
     Task<bool> RemoveAsync(string key);
     Task<bool> RemoveIfEqualsAsync<T>(string key, T expected);
-    Task<int> RemoveAllAsync<T>(IEnumerable<string>? keys = null);
+    Task<int> RemoveAllAsync<T>(IEnumerable<string> keys);
     Task<bool> ReplaceAsync<T>(string key, T value, TimeSpan? expiresIn = null);
     Task<bool> ReplaceIfEqualsAsync<T>(string key, T value, T expected, TimeSpan? expiresIn = null);
     Task<bool> ExistsAsync(string key);

@@ -110,6 +110,11 @@ public partial class CrudService
                     var name = reader.GetName(i);
                     var val = await reader.IsDBNullAsync(i, ct) ? null : reader.GetValue(i);
 
+                    if (val is DateTime { Kind: DateTimeKind.Unspecified } dateTime && IsTimestampColumn(reader.GetDataTypeName(i)))
+                    {
+                        val = DateTime.SpecifyKind(dateTime, DateTimeKind.Utc);
+                    }
+
                     dict[name] = val;
                 }
 
@@ -125,6 +130,11 @@ public partial class CrudService
                 await DbContext.Database.CloseConnectionAsync();
             }
         }
+    }
+
+    private static bool IsTimestampColumn(string dataTypeName)
+    {
+        return dataTypeName.StartsWith("timestamp", StringComparison.OrdinalIgnoreCase) || dataTypeName.StartsWith("datetime", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void AddParams(DbCommand cmd, IList<object?> parameters)

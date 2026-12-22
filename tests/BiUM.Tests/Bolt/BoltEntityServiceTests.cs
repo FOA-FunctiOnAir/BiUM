@@ -209,6 +209,101 @@ public sealed class BoltEntityServiceTests
         (await bolt.DefinitionLines.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == deletedLine.Id)).Deleted.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task PushBatchAsync_writes_live_and_tombstoned_records_with_translations_in_one_group()
+    {
+        await using var sp = BuildProvider(Ids.Customer.System.Id);
+        using var scope = sp.CreateScope();
+
+        var first = await SeedAsync(scope.ServiceProvider, Ids.Customer.System.Id, false, "a");
+        var second = await SeedAsync(scope.ServiceProvider, Ids.Customer.System.Id, false, "b", "c");
+        var deleted = await SeedAsync(scope.ServiceProvider, Ids.Customer.System.Id, true, "d");
+        var bolt = scope.ServiceProvider.GetRequiredService<EntityTestBoltContext>();
+        var stale = new TestDefinitionTranslation { RecordId = deleted.Id, Column = "Name", LanguageId = LanguageId, Translation = "old" };
+
+        bolt.DefinitionTranslations.Add(stale);
+        await bolt.SaveChangesAsync();
+        bolt.ChangeTracker.Clear();
+
+        var response = await scope.ServiceProvider.GetRequiredService<IBoltEntityService>()
+            .PushBatchAsync<TestDefinition, TestDefinitionTranslation>([first.Id, second.Id, deleted.Id], CancellationToken.None);
+
+        response.Success.Should().BeTrue();
+        (await bolt.Definitions.AsNoTracking().Select(x => x.Id).ToListAsync()).Should().BeEquivalentTo([first.Id, second.Id]);
+        (await bolt.Definitions.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == deleted.Id)).Deleted.Should().BeTrue();
+        (await bolt.DefinitionTranslations.AsNoTracking().Select(x => x.Translation).ToListAsync()).Should().BeEquivalentTo(["a", "b", "c"]);
+        (await bolt.BoltTransactions.AsNoTracking().Where(x => x.TableName == nameof(EntityTestContext.Definitions) && !x.Delete).SingleAsync()).Ids!.Split(';').Should().BeEquivalentTo([first.Id.ToString(), second.Id.ToString()]);
+    }
+
+    [Fact]
+    public async Task PushBatchAsync_rejects_chunk_with_non_system_record()
+    {
+        await using var sp = BuildProvider(Ids.Customer.System.Id);
+        using var scope = sp.CreateScope();
+
+        var system = await SeedAsync(scope.ServiceProvider, Ids.Customer.System.Id);
+        var other = await SeedAsync(scope.ServiceProvider, Guid.NewGuid());
+
+        var response = await scope.ServiceProvider.GetRequiredService<IBoltEntityService>().PushBatchAsync<TestDefinition>([system.Id, other.Id], CancellationToken.None);
+
+        response.Success.Should().BeFalse();
+        (await scope.ServiceProvider.GetRequiredService<EntityTestBoltContext>().Definitions.AnyAsync()).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task PushTreeBatchAsync_sends_every_root_subtree_and_removes_missing_nodes()
+    {
+        await using var sp = BuildProvider(Ids.Customer.System.Id);
+        using var scope = sp.CreateScope();
+
+        var context = scope.ServiceProvider.GetRequiredService<EntityTestContext>();
+        var bolt = scope.ServiceProvider.GetRequiredService<EntityTestBoltContext>();
+        var root = new TestNode { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id };
+        var child = new TestNode { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id, ParentId = root.Id };
+        var deletedRoot = new TestNode { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id, Deleted = true };
+        var deletedRootChild = new TestNode { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id, ParentId = deletedRoot.Id };
+
+        context.Nodes.AddRange(root, child, deletedRoot, deletedRootChild);
+        await context.SaveChangesAsync();
+
+        var removed = new TestNode { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id, ParentId = root.Id };
+
+        bolt.Nodes.Add(removed);
+        await bolt.SaveChangesAsync();
+        bolt.ChangeTracker.Clear();
+
+        var response = await scope.ServiceProvider.GetRequiredService<IBoltEntityService>().PushTreeBatchAsync<TestNode>([root.Id, deletedRoot.Id], CancellationToken.None);
+
+        response.Success.Should().BeTrue();
+        (await bolt.Nodes.AsNoTracking().Select(x => x.Id).ToListAsync()).Should().BeEquivalentTo([root.Id, child.Id]);
+        (await bolt.Nodes.IgnoreQueryFilters().AsNoTracking().Where(x => x.Deleted).Select(x => x.Id).ToListAsync()).Should().BeEquivalentTo([deletedRoot.Id, deletedRootChild.Id, removed.Id]);
+    }
+
+    [Fact]
+    public async Task PushWithChildrenBatchAsync_sends_parents_and_children()
+    {
+        await using var sp = BuildProvider(Ids.Customer.System.Id);
+        using var scope = sp.CreateScope();
+
+        var first = await SeedAsync(scope.ServiceProvider, Ids.Customer.System.Id);
+        var deleted = await SeedAsync(scope.ServiceProvider, Ids.Customer.System.Id, deleted: true);
+        var context = scope.ServiceProvider.GetRequiredService<EntityTestContext>();
+        var bolt = scope.ServiceProvider.GetRequiredService<EntityTestBoltContext>();
+        var line = new TestDefinitionLine { Id = Guid.NewGuid(), DefinitionId = first.Id };
+        var orphanedLine = new TestDefinitionLine { Id = Guid.NewGuid(), DefinitionId = deleted.Id };
+
+        context.DefinitionLines.AddRange(line, orphanedLine);
+        await context.SaveChangesAsync();
+
+        var response = await scope.ServiceProvider.GetRequiredService<IBoltEntityService>()
+            .PushWithChildrenBatchAsync<TestDefinition, TestDefinitionLine>([first.Id, deleted.Id], x => x.DefinitionId, CancellationToken.None);
+
+        response.Success.Should().BeTrue();
+        (await bolt.Definitions.AsNoTracking().Select(x => x.Id).ToListAsync()).Should().Equal(first.Id);
+        (await bolt.DefinitionLines.AsNoTracking().Select(x => x.Id).ToListAsync()).Should().Equal(line.Id);
+        (await bolt.DefinitionLines.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == orphanedLine.Id)).Deleted.Should().BeTrue();
+    }
+
     private static IBoltPushSource DefinitionSource(IServiceProvider sp)
     {
         return new BoltEntityPushSource<TestDefinition, TestDefinitionTranslation>(

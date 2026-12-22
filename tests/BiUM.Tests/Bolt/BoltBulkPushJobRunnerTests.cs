@@ -238,6 +238,137 @@ public sealed class BoltBulkPushJobRunnerTests
         throw new TimeoutException("Bolt bulk push job did not finish.");
     }
 
+    [Fact]
+    public async Task StartAsync_ShouldPushBatchSourcesInChunks()
+    {
+        var log = new ConcurrentQueue<string>();
+        var ids = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToArray();
+
+        var (runner, store) = CreateRunner(services =>
+        {
+            services.AddScoped<IBoltPushSource>(_ => new FakeBatchPushSource("Batch", 0, 2, ids, log));
+        });
+
+        var started = await runner.StartAsync(NewContext(), CancellationToken.None);
+        var finished = await WaitForFinishAsync(store, started!.Id);
+
+        Assert.Equal(BoltBulkPushJobRunner.StatusCompleted, finished.Status);
+        Assert.Equal(5, finished.Total);
+        Assert.Equal(5, finished.Processed);
+        Assert.Equal(0, finished.Failed);
+        Assert.Equal([$"batch:{ids[0]},{ids[1]}", $"batch:{ids[2]},{ids[3]}", $"Batch:{ids[4]}"], log.ToArray());
+    }
+
+    [Fact]
+    public async Task StartAsync_ShouldRetryFailedBatchOneByOneAndReportFailingId()
+    {
+        var log = new ConcurrentQueue<string>();
+        var ok = Guid.NewGuid();
+        var failing = Guid.NewGuid();
+
+        var (runner, store) = CreateRunner(services =>
+        {
+            services.AddScoped<IBoltPushSource>(_ => new FakeBatchPushSource("Batch", 0, 10, [ok, failing], log)
+            {
+                FailIds = [failing]
+            });
+        });
+
+        var started = await runner.StartAsync(NewContext(), CancellationToken.None);
+        var finished = await WaitForFinishAsync(store, started!.Id);
+
+        Assert.Equal(BoltBulkPushJobRunner.StatusCompletedWithErrors, finished.Status);
+        Assert.Equal(2, finished.Processed);
+        Assert.Equal(1, finished.Failed);
+        Assert.Equal([$"batch:{ok},{failing}", $"Batch:{ok}", $"Batch:{failing}"], log.ToArray());
+        Assert.Contains(finished.Errors, e => e == $"Batch {failing}: push failed");
+    }
+
+    [Fact]
+    public async Task StartAsync_ShouldRetryThrowingBatchOneByOne()
+    {
+        var log = new ConcurrentQueue<string>();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+
+        var (runner, store) = CreateRunner(services =>
+        {
+            services.AddScoped<IBoltPushSource>(_ => new FakeBatchPushSource("Batch", 0, 10, [first, second], log)
+            {
+                ThrowOnBatch = true
+            });
+        });
+
+        var started = await runner.StartAsync(NewContext(), CancellationToken.None);
+        var finished = await WaitForFinishAsync(store, started!.Id);
+
+        Assert.Equal(BoltBulkPushJobRunner.StatusCompleted, finished.Status);
+        Assert.Equal(2, finished.Processed);
+        Assert.Equal(0, finished.Failed);
+        Assert.Equal([$"Batch:{first}", $"Batch:{second}"], log.Where(x => !x.StartsWith("batch:", StringComparison.Ordinal)).ToArray());
+    }
+
+    internal sealed class FakeBatchPushSource : IBoltPushSource
+    {
+        private readonly IReadOnlyList<Guid> _ids;
+        private readonly ConcurrentQueue<string> _log;
+
+        public FakeBatchPushSource(string name, int order, int batchSize, IReadOnlyList<Guid> ids, ConcurrentQueue<string> log)
+        {
+            Name = name;
+            Order = order;
+            BatchSize = batchSize;
+            _ids = ids;
+            _log = log;
+        }
+
+        public string Name { get; }
+
+        public int Order { get; }
+
+        public int BatchSize { get; }
+
+        public HashSet<Guid> FailIds { get; init; } = [];
+
+        public bool ThrowOnBatch { get; init; }
+
+        public Task<IReadOnlyList<Guid>> GetIdsAsync(CancellationToken cancellationToken)
+        {
+            return Task.FromResult(_ids);
+        }
+
+        public Task<ApiResponse> PushAsync(Guid id, CancellationToken cancellationToken)
+        {
+            _log.Enqueue($"{Name}:{id}");
+
+            return Task.FromResult(CreateResponse(FailIds.Contains(id)));
+        }
+
+        public Task<ApiResponse> PushBatchAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+        {
+            _log.Enqueue($"batch:{string.Join(",", ids)}");
+
+            if (ThrowOnBatch)
+            {
+                throw new InvalidOperationException("batch boom");
+            }
+
+            return Task.FromResult(CreateResponse(ids.Any(FailIds.Contains)));
+        }
+
+        private static ApiResponse CreateResponse(bool failed)
+        {
+            var response = new ApiResponse();
+
+            if (failed)
+            {
+                response.AddMessage(new ResponseMessage { Code = "push_failed", Message = "push failed", Severity = MessageSeverity.Error });
+            }
+
+            return response;
+        }
+    }
+
     internal sealed class FakePushSource : IBoltPushSource
     {
         private readonly IReadOnlyList<Guid> _ids;

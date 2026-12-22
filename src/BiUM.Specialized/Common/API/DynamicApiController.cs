@@ -36,6 +36,7 @@ public class DynamicApiController : ApiControllerBase
     }
 
     [HttpPost("{code}")]
+    [CompensatableApi]
     public Task<object> Post(string code, [FromBody] JsonElement body, CancellationToken cancellationToken)
     {
         return _dynamicApiService.ExecuteAsync(
@@ -48,6 +49,7 @@ public class DynamicApiController : ApiControllerBase
     }
 
     [HttpPut("{code}")]
+    [CompensatableApi]
     public Task<object> Put(string code, [FromBody] JsonElement body, CancellationToken cancellationToken)
     {
         return _dynamicApiService.ExecuteAsync(
@@ -60,6 +62,7 @@ public class DynamicApiController : ApiControllerBase
     }
 
     [HttpPatch("{code}")]
+    [CompensatableApi]
     public Task<object> Patch(string code, [FromBody] JsonElement body, CancellationToken cancellationToken)
     {
         return _dynamicApiService.ExecuteAsync(
@@ -72,6 +75,7 @@ public class DynamicApiController : ApiControllerBase
     }
 
     [HttpDelete("{code}")]
+    [CompensatableApi]
     public Task<object> Delete(string code, [FromBody] JsonElement body, CancellationToken cancellationToken)
     {
         return _dynamicApiService.ExecuteAsync(

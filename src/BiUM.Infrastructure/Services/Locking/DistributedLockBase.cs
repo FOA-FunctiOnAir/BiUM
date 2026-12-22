@@ -10,6 +10,8 @@ public abstract class DistributedLockBase : IDistributedLock
 {
     public static readonly TimeSpan DefaultRetryInterval = TimeSpan.FromSeconds(1);
 
+    public static readonly TimeSpan InitialRetryInterval = TimeSpan.FromMilliseconds(25);
+
     private readonly string _keyPrefix;
 
     protected DistributedLockBase(BiAppOptions biAppOptions)
@@ -32,6 +34,7 @@ public abstract class DistributedLockBase : IDistributedLock
     public async Task<IDistributedLockHandle?> AcquireAsync(string name, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
         var deadline = DateTime.UtcNow + timeout;
+        var attempt = 0;
 
         while (true)
         {
@@ -42,13 +45,26 @@ public abstract class DistributedLockBase : IDistributedLock
                 return handle;
             }
 
-            if (DateTime.UtcNow >= deadline)
+            var remaining = deadline - DateTime.UtcNow;
+
+            if (remaining <= TimeSpan.Zero)
             {
                 return null;
             }
 
-            await Task.Delay(DefaultRetryInterval, cancellationToken);
+            var delay = GetRetryDelay(attempt++);
+
+            await Task.Delay(delay < remaining ? delay : remaining, cancellationToken);
         }
+    }
+
+    public static TimeSpan GetRetryDelay(int attempt)
+    {
+        var exponent = Math.Min(Math.Max(attempt, 0), 10);
+        var baseMs = Math.Min(InitialRetryInterval.TotalMilliseconds * Math.Pow(2, exponent), DefaultRetryInterval.TotalMilliseconds);
+        var jitteredMs = baseMs / 2 + Random.Shared.NextDouble() * baseMs / 2;
+
+        return TimeSpan.FromMilliseconds(jitteredMs);
     }
 
     protected abstract Task<IDistributedLockHandle?> TryAcquireCoreAsync(string key, CancellationToken cancellationToken);

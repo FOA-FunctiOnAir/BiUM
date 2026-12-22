@@ -33,14 +33,15 @@ public class DynamicApiCompilerTests
     public void Compile_succeeds_for_ef_linq_handler_body()
     {
         const string source = """
-            var count = await ctx.Db.DomainDynamicApis.CountAsync(cancellationToken);
+            var count = await ctx.Db.TestCompensatableEntities.CountAsync(cancellationToken);
             return new BiUM.Contract.Models.Api.ApiResponse<int> { Value = count };
             """;
 
-        var result = DynamicApiCompiler.Compile(source, "ef-linq");
+        var result = CompileForTestContext(source, "ef-linq");
 
         result.Success.Should().BeTrue(result.Error);
         result.AssemblyHash.Should().NotBeNullOrWhiteSpace();
+        result.UsesCompensatableEntities.Should().BeTrue();
     }
 
     [Fact]
@@ -114,7 +115,7 @@ public class DynamicApiCompilerTests
     public void Compile_succeeds_for_normalized_domain_db_and_non_generic_ApiResponse()
     {
         const string source = """
-            var count = await ctx.Db.DomainDynamicApis.CountAsync(cancellationToken);
+            var count = await ctx.Db.TestCompensatableEntities.CountAsync(cancellationToken);
             return new ApiResponse { Value = count };
             """;
 
@@ -132,5 +133,20 @@ public class DynamicApiCompilerTests
         });
 
         result.Success.Should().BeTrue(result.Error);
+    }
+
+    private static DynamicApiCompileResult CompileForTestContext(string source, string seed)
+    {
+        var prepared = DynamicApiHandlerSourceNormalizer.PrepareForCompile(
+            source,
+            typeof(Helpers.TestBiDbContext).FullName,
+            usesDynamicTables: false);
+
+        return DynamicApiCompiler.Compile(new DynamicApiCompileRequest
+        {
+            HandlerSourceCode = prepared,
+            TypeNameSeed = seed,
+            DomainDbContextTypeFullName = typeof(Helpers.TestBiDbContext).FullName
+        });
     }
 }

@@ -2,7 +2,6 @@ using BiUM.Contract.Models.Api;
 using BiUM.Specialized.Services.DynamicApi;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
-using Moq;
 using System.Text.Json;
 using Xunit;
 
@@ -67,12 +66,12 @@ public sealed class CrudTableDynamicApiSqliteTests
 
         compile.Success.Should().BeTrue(compile.Error);
 
-        var cache = new DynamicApiRuntimeCache(new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+        var cache = new DynamicApiRuntimeCache();
         var handler = cache.GetOrLoad("crud-notes", compile.AssemblyBytes!, compile.EntryPointTypeName!);
 
+        await using var testDb = DynamicApiExecutionContextTestHelper.CreateSqliteDb(connectionString["Data Source=".Length..connectionString.IndexOf(';')]);
         var ctx = DynamicApiExecutionContextTestHelper.Create(
-            Mock.Of<BiUM.Specialized.Database.IDbContext>(),
-            connectionString: connectionString,
+            testDb.Db,
             databaseType: DynamicApiSchemaRules.DbTypeSqlite);
 
         var result = await handler.ExecuteAsync(ctx, CancellationToken.None);

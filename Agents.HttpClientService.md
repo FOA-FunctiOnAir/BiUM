@@ -35,7 +35,9 @@ Bu belge, FOA servislerinin birbirini **HTTP** üzerinden çağırması için Bi
 **Ortak davranış**
 
 - Varsayılan HTTP zaman aşımı: 5 dakika; servis kaydındaki `TimeoutMs` varsa named client için o kullanılır.
-- **`IHttpClientFactory`**: named client anahtarı iç çağrılarda çoğunlukla `service.Id`; URL tabanlı çağrılarda `host:port` veya path segmenti türetilir.
+- **`IHttpClientFactory`**: named client anahtarı iç (`CallService`) çağrılarda `ms:{MicroserviceId}` (hedef ms başına bir handler havuzu), URL tabanlı ve dış çağrılarda yalnız `host:port`. `ConfigureHttpClientDefaults` handler'ı hiç yenilemez (`SetHandlerLifetime(Infinite)`); DNS/pod değişimleri için bağlantılar `SocketsHttpHandler.PooledConnectionLifetime` 5 dk sonra yeniden açılır (boşta kalan bağlantı 2 dk).
+- Bütün gönderimler `HttpCompletionOption.ResponseHeadersRead` ile yapılır ve yanıt gövdesi akıştan okunur; `HttpRequestMessage` / `HttpResponseMessage` okuma bitince `using` ile bırakılır. Zaman aşımı (`HttpClient.Timeout`) başlıklar gelene kadar geçerlidir, gövde okuması çağıranın `CancellationToken`'ını kullanır.
+- Başarılı çağrı süresi (`HttpClient {Operation} … completed in …ms`) yalnız **Debug** seviyesinde yazılır.
 - İstek gövdesi JSON (`application/json`); **`CallService` iç GET/DELETE** ve **`Get` / `GetPaginated` / `GetContent`** URL tabanlı çağrılarda parametreler sorgu string’ine eklenir (GET gövdesi yok); `SelectedIds`, **`ExcludedIds`**, `Q`, `PageStart`, `PageSize` desteği.
 - Dış servis kimlik doğrulama türleri: NoAuth, Basic, BearerStatic, ApiKeyHeader, ApiKeyQuery, CustomHeader (JSON header sözlüğü), OAuth2 client credentials, OAuth2 password (token uçları ayrı HTTP çağrıları).
 

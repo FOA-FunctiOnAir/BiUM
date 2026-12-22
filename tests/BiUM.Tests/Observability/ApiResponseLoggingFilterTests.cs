@@ -29,7 +29,7 @@ public sealed class ApiResponseLoggingFilterTests
         var entries = logger.Entries.ToList();
 
         Assert.True(nextCalled);
-        Assert.Equal([LogLevel.Information, LogLevel.Warning, LogLevel.Error], entries.Select(e => e.Level));
+        Assert.Equal([LogLevel.Debug, LogLevel.Warning, LogLevel.Error], entries.Select(e => e.Level));
         Assert.All(entries, e => Assert.StartsWith("/api/orders/Save API response message", e.Message, StringComparison.Ordinal));
         Assert.Contains("[err_code] err, stack", entries[2].Message, StringComparison.Ordinal);
         Assert.Contains("[warn_code] warn", entries[1].Message, StringComparison.Ordinal);

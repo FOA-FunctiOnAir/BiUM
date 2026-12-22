@@ -40,6 +40,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Threading;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -94,7 +95,9 @@ public static partial class ApplicationExtensions
             {
                 EnableMultipleHttp2Connections = true,
                 PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             });
+            defaults.SetHandlerLifetime(Timeout.InfiniteTimeSpan);
         });
 
         builder.Services.AddHealthChecks();

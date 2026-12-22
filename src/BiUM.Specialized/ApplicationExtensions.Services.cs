@@ -76,6 +76,7 @@ public static partial class ApplicationExtensions
         builder.Services.Configure<DynamicExporterOptions>(builder.Configuration.GetSection(DynamicExporterOptions.Name));
 
         builder.Services.AddMemoryCache();
+        builder.Services.Configure<DynamicApiOptions>(builder.Configuration.GetSection(DynamicApiOptions.Name));
         builder.Services.AddSingleton<DynamicApiRuntimeCache>();
         builder.Services.AddScoped<IEventDefinitionProvider, HttpEventDefinitionProvider>();
         builder.Services.AddScoped<IEventIntegrationMetricRecorder, HttpEventIntegrationMetricRecorder>();

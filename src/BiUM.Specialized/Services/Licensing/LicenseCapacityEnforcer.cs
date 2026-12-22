@@ -95,8 +95,6 @@ public sealed class LicenseCapacityEnforcer
         var arriving = changes.Where(c => c.CurrentHolderId == holderId).ToList();
         var leaving = changes.Count(c => c.OriginalHolderId == holderId);
 
-        await _lockScope.EnsureAsync(LicenseCapacityLockScope.GetLockName(holderId, featureCode), cancellationToken);
-
         var entitlements = await _store.GetEntitlementsAsync(holderId);
 
         if (entitlements is null)
@@ -120,6 +118,15 @@ public sealed class LicenseCapacityEnforcer
             return;
         }
 
+        var limit = entitlements.FindLimit(featureCode, applicationId);
+
+        if (arriving.Count == 0 || limit is { } knownLimit && HolderEntitlementsExtensions.IsUnlimited(knownLimit))
+        {
+            return;
+        }
+
+        await _lockScope.EnsureAsync(LicenseCapacityLockScope.GetLockName(holderId, featureCode), cancellationToken);
+
         long dbUsed = 0;
 
         foreach (var registration in registrations)
@@ -128,7 +135,6 @@ public sealed class LicenseCapacityEnforcer
         }
 
         var used = Math.Max(0, dbUsed - leaving);
-        var limit = entitlements.FindLimit(featureCode, applicationId);
 
         var result = LicenseLimitEvaluator.Evaluate(featureCode, limit, used, arriving.Count);
 

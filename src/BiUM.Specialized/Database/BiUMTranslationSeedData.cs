@@ -118,6 +118,76 @@ internal static class BiUMTranslationSeedData
             new(Guid.Parse("01a2965a-fd35-7516-9342-ea8d2ed21d2a"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Este código já é usado por outra Dynamic API."),
             new(Guid.Parse("01a2965a-fd35-7b70-bef3-afb6f22d7727"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Bu kod boshqa Dynamic API tomonidan allaqachon ishlatilmoqda."),
             new(Guid.Parse("01a2965a-fd35-7308-82d5-509aa8d5b4b6"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Bu kod artıq başqa Dynamic API tərəfindən istifadə olunur.")
+        ]),
+        new(Guid.Parse("01a2a2fa-1afc-7cf4-9f57-4794c47bc9ed"), "dynamic_api_inactive",
+        [
+            new(Guid.Parse("01a2a2fa-1afc-734d-9ada-f057b47bb494"), Guid.Parse("c7b4e773-c3c7-5923-a931-d3f3d6fc66d3"), "Bu Dynamic API pasif durumda."),
+            new(Guid.Parse("01a2a2fa-1afc-759c-812b-f415d8488af5"), Guid.Parse("cb22c1d7-bd52-5dd9-8b31-0031b4a53880"), "This Dynamic API is inactive."),
+            new(Guid.Parse("01a2a2fa-1afc-778b-8cb0-684db5ae2cbd"), Guid.Parse("df56d15e-ba49-53d3-b950-c4ce9df0e661"), "واجهة Dynamic API هذه غير نشطة."),
+            new(Guid.Parse("01a2a2fa-1afc-76c0-8500-5ea766372c82"), Guid.Parse("1b4f36bb-08a8-4e86-a6d2-3a3f09a71bb3"), "Diese Dynamic API ist inaktiv."),
+            new(Guid.Parse("01a2a2fa-1afc-71c2-8880-7915194ab726"), Guid.Parse("6c2c103f-fe48-44fa-96b0-f1c4573eb66a"), "Этот Dynamic API неактивен."),
+            new(Guid.Parse("01a2a2fa-1afc-7348-97e5-364d4088a960"), Guid.Parse("aaa632ff-d69e-46c3-844b-7ea88e229d46"), "此 Dynamic API 处于停用状态。"),
+            new(Guid.Parse("01a2a2fa-1afc-7d24-a1b7-739858ea755f"), Guid.Parse("4759c07d-9e22-44bd-ade4-fca41b1b5831"), "Esta Dynamic API está inactiva."),
+            new(Guid.Parse("01a2a2fa-1afc-79e0-a8b4-fe020b5a3d38"), Guid.Parse("4c535b36-8f76-4b95-a7a8-8dfab562a216"), "Cette Dynamic API est inactive."),
+            new(Guid.Parse("01a2a2fa-1afc-7d61-8b9e-66cee26fd5a5"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Esta Dynamic API está inativa."),
+            new(Guid.Parse("01a2a2fa-1afc-7401-937f-e1218f252d9d"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Bu Dynamic API faol emas."),
+            new(Guid.Parse("01a2a2fa-1afc-7754-b1ed-9550ea953357"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Bu Dynamic API passivdir.")
+        ]),
+        new(Guid.Parse("01a2a2fa-1afc-7380-bd15-c54f68d64805"), "dynamic_api_db_write_not_allowed",
+        [
+            new(Guid.Parse("01a2a2fa-1afc-7a07-947d-c0267986ed34"), Guid.Parse("c7b4e773-c3c7-5923-a931-d3f3d6fc66d3"), "Dynamic API içinde ctx.Db ile veri yazılamaz; yazma işlemleri için ctx.Entity kullanın."),
+            new(Guid.Parse("01a2a2fa-1afc-70f4-a5fa-0205d3012136"), Guid.Parse("cb22c1d7-bd52-5dd9-8b31-0031b4a53880"), "Data cannot be written through ctx.Db in a Dynamic API; use ctx.Entity for writes."),
+            new(Guid.Parse("01a2a2fa-1afc-7305-989e-395faa1e940a"), Guid.Parse("df56d15e-ba49-53d3-b950-c4ce9df0e661"), "لا يمكن كتابة البيانات عبر ctx.Db في Dynamic API؛ استخدم ctx.Entity للكتابة."),
+            new(Guid.Parse("01a2a2fa-1afc-7c83-80ce-ea8fd4772d17"), Guid.Parse("1b4f36bb-08a8-4e86-a6d2-3a3f09a71bb3"), "In einer Dynamic API können über ctx.Db keine Daten geschrieben werden; verwenden Sie ctx.Entity für Schreibvorgänge."),
+            new(Guid.Parse("01a2a2fa-1afc-76fc-b8b2-c719c3fe6877"), Guid.Parse("6c2c103f-fe48-44fa-96b0-f1c4573eb66a"), "В Dynamic API нельзя записывать данные через ctx.Db; для записи используйте ctx.Entity."),
+            new(Guid.Parse("01a2a2fa-1afc-781a-9b6e-0bd3a3e36543"), Guid.Parse("aaa632ff-d69e-46c3-844b-7ea88e229d46"), "Dynamic API 中不能通过 ctx.Db 写入数据；写入请使用 ctx.Entity。"),
+            new(Guid.Parse("01a2a2fa-1afc-725f-b016-07450abe1e4e"), Guid.Parse("4759c07d-9e22-44bd-ade4-fca41b1b5831"), "En una Dynamic API no se pueden escribir datos mediante ctx.Db; use ctx.Entity para las escrituras."),
+            new(Guid.Parse("01a2a2fa-1afc-7e89-a5f6-2e408001e9f0"), Guid.Parse("4c535b36-8f76-4b95-a7a8-8dfab562a216"), "Dans une Dynamic API, les données ne peuvent pas être écrites via ctx.Db ; utilisez ctx.Entity pour les écritures."),
+            new(Guid.Parse("01a2a2fa-1afc-7792-b497-7c64c540edb4"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Em uma Dynamic API não é possível gravar dados via ctx.Db; use ctx.Entity para gravações."),
+            new(Guid.Parse("01a2a2fa-1afc-74f4-b763-5e61ab350d03"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Dynamic API ichida ctx.Db orqali ma'lumot yozib bo'lmaydi; yozish uchun ctx.Entity dan foydalaning."),
+            new(Guid.Parse("01a2a2fa-1afc-7028-aa40-0a6b9a384dfa"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Dynamic API daxilində ctx.Db ilə məlumat yazmaq olmaz; yazmaq üçün ctx.Entity istifadə edin.")
+        ]),
+        new(Guid.Parse("01a2a2fa-1afc-7fcb-8061-768e5de29d12"), "dynamic_api_version_not_found",
+        [
+            new(Guid.Parse("01a2a2fa-1afc-7383-9d11-36aae6b607a9"), Guid.Parse("c7b4e773-c3c7-5923-a931-d3f3d6fc66d3"), "Dynamic API sürümü bulunamadı."),
+            new(Guid.Parse("01a2a2fa-1afc-7515-8d5c-72319193bddc"), Guid.Parse("cb22c1d7-bd52-5dd9-8b31-0031b4a53880"), "Dynamic API version not found."),
+            new(Guid.Parse("01a2a2fa-1afc-7d39-953f-97a370dc9c12"), Guid.Parse("df56d15e-ba49-53d3-b950-c4ce9df0e661"), "لم يتم العثور على إصدار Dynamic API."),
+            new(Guid.Parse("01a2a2fa-1afc-7fe6-9573-3c512b4fd176"), Guid.Parse("1b4f36bb-08a8-4e86-a6d2-3a3f09a71bb3"), "Die Dynamic-API-Version wurde nicht gefunden."),
+            new(Guid.Parse("01a2a2fa-1afc-72d8-a53f-2074a8819804"), Guid.Parse("6c2c103f-fe48-44fa-96b0-f1c4573eb66a"), "Версия Dynamic API не найдена."),
+            new(Guid.Parse("01a2a2fa-1afc-7fd9-91e0-b05a580380e2"), Guid.Parse("aaa632ff-d69e-46c3-844b-7ea88e229d46"), "未找到 Dynamic API 版本。"),
+            new(Guid.Parse("01a2a2fa-1afc-7cd7-9d9a-28880de0a14a"), Guid.Parse("4759c07d-9e22-44bd-ade4-fca41b1b5831"), "No se encontró la versión de la Dynamic API."),
+            new(Guid.Parse("01a2a2fa-1afc-72f5-811f-8fbbcc8f36e4"), Guid.Parse("4c535b36-8f76-4b95-a7a8-8dfab562a216"), "Version de la Dynamic API introuvable."),
+            new(Guid.Parse("01a2a2fa-1afc-793a-aaef-1c83baec4106"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Versão da Dynamic API não encontrada."),
+            new(Guid.Parse("01a2a2fa-1afc-7f7c-b41b-2faabded792b"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Dynamic API versiyasi topilmadi."),
+            new(Guid.Parse("01a2a2fa-1afc-792a-b8fc-290e272fa65c"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Dynamic API versiyası tapılmadı.")
+        ]),
+        new(Guid.Parse("01a2a2fa-1afc-711f-87fd-520f10eae277"), "dynamic_api_test_busy",
+        [
+            new(Guid.Parse("01a2a2fa-1afc-7563-ac7c-2b62147e0d63"), Guid.Parse("c7b4e773-c3c7-5923-a931-d3f3d6fc66d3"), "Şu anda çok sayıda Dynamic API testi çalışıyor; lütfen biraz sonra tekrar deneyin."),
+            new(Guid.Parse("01a2a2fa-1afc-7c1b-90a4-8c84857746f9"), Guid.Parse("cb22c1d7-bd52-5dd9-8b31-0031b4a53880"), "Too many Dynamic API tests are running right now; please try again shortly."),
+            new(Guid.Parse("01a2a2fa-1afc-70a3-8113-e00916cf2a91"), Guid.Parse("df56d15e-ba49-53d3-b950-c4ce9df0e661"), "يتم حاليًا تشغيل عدد كبير من اختبارات Dynamic API؛ يرجى المحاولة مرة أخرى بعد قليل."),
+            new(Guid.Parse("01a2a2fa-1afc-7618-9c54-01ae690097e5"), Guid.Parse("1b4f36bb-08a8-4e86-a6d2-3a3f09a71bb3"), "Derzeit laufen zu viele Dynamic-API-Tests; bitte versuchen Sie es in Kürze erneut."),
+            new(Guid.Parse("01a2a2fa-1afc-7f76-957d-68d5ff387c1c"), Guid.Parse("6c2c103f-fe48-44fa-96b0-f1c4573eb66a"), "Сейчас выполняется слишком много тестов Dynamic API; повторите попытку чуть позже."),
+            new(Guid.Parse("01a2a2fa-1afc-7d34-8cc9-e1ad65fca0cd"), Guid.Parse("aaa632ff-d69e-46c3-844b-7ea88e229d46"), "当前正在运行的 Dynamic API 测试过多，请稍后重试。"),
+            new(Guid.Parse("01a2a2fa-1afc-73de-9586-23812456fda3"), Guid.Parse("4759c07d-9e22-44bd-ade4-fca41b1b5831"), "Hay demasiadas pruebas de Dynamic API en ejecución; inténtelo de nuevo en breve."),
+            new(Guid.Parse("01a2a2fa-1afc-70d1-96aa-2921b595ed54"), Guid.Parse("4c535b36-8f76-4b95-a7a8-8dfab562a216"), "Trop de tests de Dynamic API sont en cours ; veuillez réessayer dans un instant."),
+            new(Guid.Parse("01a2a2fa-1afc-73b6-9c21-c5bad830981d"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Há muitos testes de Dynamic API em execução; tente novamente em instantes."),
+            new(Guid.Parse("01a2a2fa-1afc-7835-adb9-05b897bcb2b4"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Hozir juda ko'p Dynamic API testlari ishlamoqda; birozdan so'ng qayta urinib ko'ring."),
+            new(Guid.Parse("01a2a2fa-1afc-7ae2-9f41-01df9c96c0e2"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Hazırda çoxlu Dynamic API testi işləyir; bir az sonra yenidən cəhd edin.")
+        ]),
+        new(Guid.Parse("01a2a2fa-1afc-7108-a97d-c9542513cae4"), "dynamic_api_test_http_not_mocked",
+        [
+            new(Guid.Parse("01a2a2fa-1afc-76eb-ac66-c87d7b481432"), Guid.Parse("c7b4e773-c3c7-5923-a931-d3f3d6fc66d3"), "Test sırasında dış HTTP çağrısı yapılamaz; bu çağrı için sahte yanıt (mock) tanımlayın."),
+            new(Guid.Parse("01a2a2fa-1afc-71ab-98af-de10603c22dc"), Guid.Parse("cb22c1d7-bd52-5dd9-8b31-0031b4a53880"), "External HTTP calls are not made during a test; define a mock response for this call."),
+            new(Guid.Parse("01a2a2fa-1afc-714f-9f57-87766d8eefad"), Guid.Parse("df56d15e-ba49-53d3-b950-c4ce9df0e661"), "لا يتم إجراء استدعاءات HTTP خارجية أثناء الاختبار؛ عرّف استجابة وهمية (mock) لهذا الاستدعاء."),
+            new(Guid.Parse("01a2a2fa-1afc-7ef2-a229-a46d9d6da71d"), Guid.Parse("1b4f36bb-08a8-4e86-a6d2-3a3f09a71bb3"), "Während eines Tests werden keine externen HTTP-Aufrufe ausgeführt; definieren Sie für diesen Aufruf eine Mock-Antwort."),
+            new(Guid.Parse("01a2a2fa-1afc-7892-97db-f0d6ed9626e2"), Guid.Parse("6c2c103f-fe48-44fa-96b0-f1c4573eb66a"), "Во время теста внешние HTTP-вызовы не выполняются; задайте для этого вызова фиктивный ответ (mock)."),
+            new(Guid.Parse("01a2a2fa-1afc-7f5c-8746-847539e551d3"), Guid.Parse("aaa632ff-d69e-46c3-844b-7ea88e229d46"), "测试期间不会发起外部 HTTP 调用；请为此调用定义模拟响应（mock）。"),
+            new(Guid.Parse("01a2a2fa-1afc-7ff1-a2b0-e92a3aa502d8"), Guid.Parse("4759c07d-9e22-44bd-ade4-fca41b1b5831"), "Durante una prueba no se realizan llamadas HTTP externas; defina una respuesta simulada (mock) para esta llamada."),
+            new(Guid.Parse("01a2a2fa-1afc-7bc2-a04f-5730f7663529"), Guid.Parse("4c535b36-8f76-4b95-a7a8-8dfab562a216"), "Aucun appel HTTP externe n'est effectué pendant un test ; définissez une réponse simulée (mock) pour cet appel."),
+            new(Guid.Parse("01a2a2fa-1afc-7741-bef2-69014f7e1b74"), Guid.Parse("877382b9-edf0-4924-9207-436329e6eb80"), "Chamadas HTTP externas não são feitas durante o teste; defina uma resposta simulada (mock) para esta chamada."),
+            new(Guid.Parse("01a2a2fa-1afc-7e25-8870-0ef0c0deee3f"), Guid.Parse("350eb5d1-da54-45fc-8737-231afdb965e8"), "Test vaqtida tashqi HTTP chaqiruvlari bajarilmaydi; bu chaqiruv uchun soxta javob (mock) belgilang."),
+            new(Guid.Parse("01a2a2fa-1afc-7135-b535-1f5f1f147732"), Guid.Parse("019d76d0-eaa4-7979-adba-a508de840b02"), "Test zamanı xarici HTTP çağırışları edilmir; bu çağırış üçün saxta cavab (mock) təyin edin.")
         ])
     ];
 }

@@ -18,11 +18,11 @@ namespace BiUM.Specialized.Services.DynamicApi;
 
 public partial class DynamicApiService
 {
-    public virtual async Task<ApiResponse> SaveDomainDynamicApiAsync(
+    public virtual async Task<ApiResponse<Guid>> SaveDomainDynamicApiAsync(
         SaveDomainDynamicApiCommand command,
         CancellationToken cancellationToken)
     {
-        var response = new ApiResponse();
+        var response = new ApiResponse<Guid>();
 
         if (command.ApplicationId == Guid.Empty)
         {
@@ -81,12 +81,14 @@ public partial class DynamicApiService
                 MicroserviceId = command.MicroserviceId,
                 Name = command.NameTr!.ToTranslationString(),
                 Code = code,
+                Description = command.Description,
                 HttpType = command.HttpType,
                 ExecutionType = command.ExecutionType,
                 RuntimePlatformType = command.RuntimePlatformType,
                 SourceCode = command.SourceCode,
                 Compensatible = false,
-                CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Draft
+                CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Draft,
+                Active = true
             };
 
             _ = DbContext.DomainDynamicApis.Add(domainDynamicApi);
@@ -111,14 +113,22 @@ public partial class DynamicApiService
                 return response;
             }
 
+            var sourceChanged = !string.Equals(domainDynamicApi.SourceCode, command.SourceCode, StringComparison.Ordinal);
+
             domainDynamicApi.Name = command.NameTr!.ToTranslationString();
             domainDynamicApi.Code = code;
+            domainDynamicApi.Description = command.Description;
             domainDynamicApi.HttpType = command.HttpType;
             domainDynamicApi.ExecutionType = command.ExecutionType;
             domainDynamicApi.RuntimePlatformType = command.RuntimePlatformType;
             domainDynamicApi.SourceCode = command.SourceCode;
-            domainDynamicApi.CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Draft;
-            domainDynamicApi.CompileError = null;
+            domainDynamicApi.Active = command.Active ?? domainDynamicApi.Active;
+
+            if (sourceChanged)
+            {
+                domainDynamicApi.CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Draft;
+                domainDynamicApi.CompileError = null;
+            }
 
             if (domainDynamicApi.TenantId == Guid.Empty && requestTenantId != Guid.Empty)
             {
@@ -188,6 +198,8 @@ public partial class DynamicApiService
 
         await InvalidateCompensationDynamicApiCacheAsync(code);
 
+        response.Value = domainDynamicApi.Id;
+
         return response;
     }
 
@@ -213,9 +225,7 @@ public partial class DynamicApiService
             return response;
         }
 
-        var hasVersions = await DbContext.DomainDynamicApiVersions.AnyAsync(x => x.DynamicApiId == id, cancellationToken);
-
-        if (hasVersions)
+        if (domainDynamicApi.PublishedVersion.HasValue)
         {
             await AddMessage(response, "dynamic_api_definition_can_not_delete_that_published", cancellationToken);
 
@@ -248,6 +258,12 @@ public partial class DynamicApiService
             .Where(ReadFilter())
             .FirstOrDefaultAsync<DomainDynamicApi, DomainDynamicApiDto>(x => x.Id == id, Mapper, cancellationToken);
 
+        if (domainDynamicApi is not null)
+        {
+            var unpublished = await GetUnpublishedChangeIdsAsync([domainDynamicApi.Id], cancellationToken);
+            domainDynamicApi.HasUnpublishedChanges = unpublished.Contains(domainDynamicApi.Id);
+        }
+
         returnObject.Value = domainDynamicApi;
 
         return returnObject;
@@ -263,31 +279,77 @@ public partial class DynamicApiService
             .Where(ReadFilter())
             .FirstOrDefaultAsync<DomainDynamicApi, DomainDynamicApiDto>(x => x.Code == code, Mapper, cancellationToken);
 
+        if (domainDynamicApi is not null)
+        {
+            var unpublished = await GetUnpublishedChangeIdsAsync([domainDynamicApi.Id], cancellationToken);
+            domainDynamicApi.HasUnpublishedChanges = unpublished.Contains(domainDynamicApi.Id);
+        }
+
         returnObject.Value = domainDynamicApi;
 
         return returnObject;
     }
 
     public virtual async Task<PaginatedApiResponse<DomainDynamicApisDto>> GetDomainDynamicApisAsync(
-        Guid? applicationId,
-        string? name,
-        string? code,
-        string? q,
-        int? pageStart,
-        int? pageSize,
+        GetDomainDynamicApisQuery query,
         CancellationToken cancellationToken)
     {
-        return await DbContext.DomainDynamicApis
+        var applicationId = query.ApplicationId;
+        var microserviceId = query.MicroserviceId;
+        var httpType = query.HttpType;
+        var active = query.Active;
+        var name = query.Name;
+        var code = query.Code;
+        var q = query.Q;
+
+        var response = await DbContext.DomainDynamicApis
             .Where(ReadFilter())
             .WhereExpanded(api =>
                 (!applicationId.HasValue || api.ApplicationId == applicationId.Value) &&
+                (!microserviceId.HasValue || api.MicroserviceId == microserviceId.Value) &&
+                (!httpType.HasValue || api.HttpType == httpType.Value) &&
+                (!active.HasValue || api.Active == active.Value) &&
                 api.ApplyAnyContains(x => x.DomainDynamicApiTranslations, rt => rt.Translation, q, childFilter: rt => rt.LanguageId == CorrelationContext.LanguageId) &&
                 api.ApplyContains(x => x.Name, name) &&
                 api.ApplyContains(x => x.Code, code))
             .ToPaginatedListAsync<DomainDynamicApi, DomainDynamicApisDto>(
-                PaginationQuery.ToPageBaseQuery(pageStart, pageSize),
+                PaginationQuery.ToPageBaseQuery(query.PageStart, query.PageSize),
                 Mapper,
                 cancellationToken);
+
+        if (response.Value is { Count: > 0 } items)
+        {
+            var unpublished = await GetUnpublishedChangeIdsAsync(items.Select(x => x.Id).ToList(), cancellationToken);
+
+            foreach (var item in items)
+            {
+                item.HasUnpublishedChanges = unpublished.Contains(item.Id);
+            }
+        }
+
+        return response;
+    }
+
+    private async Task<HashSet<Guid>> GetUnpublishedChangeIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        var rows = await DbContext.DomainDynamicApis
+            .AsNoTracking()
+            .Where(a => ids.Contains(a.Id))
+            .Select(a => new
+            {
+                a.Id,
+                a.PublishedVersion,
+                Changed = a.DynamicApiVersions
+                    .Where(v => v.Version == a.PublishedVersion)
+                    .Select(v => v.SourceCode != a.SourceCode || v.HttpType != a.HttpType)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .Where(r => r.PublishedVersion is null || r.Changed)
+            .Select(r => r.Id)
+            .ToHashSet();
     }
 
     private static readonly TimeSpan _dynamicApiCompensationCacheL2Ttl = TimeSpan.FromDays(1);

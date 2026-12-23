@@ -11,6 +11,8 @@ public sealed class DynamicApiSourceGuardResult
 {
     public IReadOnlyList<string> Violations { get; init; } = [];
 
+    public IReadOnlyList<DynamicApiDiagnostic> Diagnostics { get; init; } = [];
+
     public bool UsesCompensatableEntities { get; init; }
 }
 
@@ -18,6 +20,18 @@ public static class DynamicApiSourceGuard
 {
     private const string CompensatableEntityInterface = "BiUM.Core.Compensation.ICompensatableEntity";
     private const string DbContextTypeName = "Microsoft.EntityFrameworkCore.DbContext";
+    private const string RegexTypeName = "System.Text.RegularExpressions.Regex";
+    private const string TimeSpanTypeName = "System.TimeSpan";
+    private const string EnumerableTypeName = "System.Linq.Enumerable";
+
+    public const long MaxConstantAllocation = 10_000_000;
+
+    private static readonly HashSet<string> _regexMembersWithoutTimeout = new(StringComparer.Ordinal)
+    {
+        "Escape",
+        "Unescape",
+        "get_CacheSize"
+    };
 
     private static readonly string[] _forbiddenNamespaces =
     [
@@ -182,6 +196,7 @@ public static class DynamicApiSourceGuard
         int userLineOffset)
     {
         var violations = new List<string>();
+        var diagnostics = new List<DynamicApiDiagnostic>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var usesCompensatable = false;
 
@@ -189,16 +204,29 @@ public static class DynamicApiSourceGuard
         {
             foreach (var node in root.DescendantNodesAndSelf())
             {
-                var line = node.GetLocation().GetLineSpan().StartLinePosition.Line - userLineOffset + 1;
+                var span = node.GetLocation().GetLineSpan();
+                var line = span.StartLinePosition.Line - userLineOffset + 1;
 
                 foreach (var reason in InspectNode(semanticModel, node, ref usesCompensatable))
                 {
                     var message = $"{reason} (line {line})";
 
-                    if (seen.Add(message))
+                    if (!seen.Add(message))
                     {
-                        violations.Add(message);
+                        continue;
                     }
+
+                    violations.Add(message);
+                    diagnostics.Add(new DynamicApiDiagnostic
+                    {
+                        Severity = DynamicApiDiagnostic.ErrorSeverity,
+                        Code = DynamicApiCompiler.ForbiddenApiCode,
+                        Message = reason,
+                        StartLine = line,
+                        StartColumn = span.StartLinePosition.Character + 1,
+                        EndLine = Math.Max(line, span.EndLinePosition.Line - userLineOffset + 1),
+                        EndColumn = span.EndLinePosition.Character + 1
+                    });
                 }
             }
         }
@@ -206,6 +234,7 @@ public static class DynamicApiSourceGuard
         return new DynamicApiSourceGuardResult
         {
             Violations = violations,
+            Diagnostics = diagnostics,
             UsesCompensatableEntities = usesCompensatable
         };
     }
@@ -248,6 +277,34 @@ public static class DynamicApiSourceGuard
             case PointerTypeSyntax or FunctionPointerTypeSyntax or StackAllocArrayCreationExpressionSyntax or FixedStatementSyntax or UnsafeStatementSyntax:
                 reasons.Add("unsafe code");
                 break;
+
+            case ArrayCreationExpressionSyntax arrayCreation:
+                foreach (var size in arrayCreation.Type.RankSpecifiers.SelectMany(r => r.Sizes))
+                {
+                    CheckAllocationSize(semanticModel, size, reasons);
+                }
+
+                break;
+        }
+
+        if (node is BaseObjectCreationExpressionSyntax { ArgumentList: { } creationArguments })
+        {
+            foreach (var argument in creationArguments.Arguments)
+            {
+                CheckAllocationSize(semanticModel, argument.Expression, reasons);
+            }
+        }
+
+        if (node is InvocationExpressionSyntax invocation &&
+            semanticModel.GetSymbolInfo(invocation).Symbol is IMethodSymbol invoked &&
+            invoked.ContainingType is { } invokedType &&
+            Display(invokedType.OriginalDefinition) == EnumerableTypeName &&
+            invoked.Name is "Repeat" or "Range")
+        {
+            foreach (var argument in invocation.ArgumentList.Arguments)
+            {
+                CheckAllocationSize(semanticModel, argument.Expression, reasons);
+            }
         }
 
         if (node is InvocationExpressionSyntax or MemberAccessExpressionSyntax or ElementAccessExpressionSyntax or ObjectCreationExpressionSyntax)
@@ -262,6 +319,30 @@ public static class DynamicApiSourceGuard
         }
 
         return reasons;
+    }
+
+    private static void CheckAllocationSize(SemanticModel semanticModel, ExpressionSyntax expression, List<string> reasons)
+    {
+        var constant = semanticModel.GetConstantValue(expression);
+
+        if (!constant.HasValue || constant.Value is null)
+        {
+            return;
+        }
+
+        var size = constant.Value switch
+        {
+            int value => value,
+            long value => value,
+            uint value => value,
+            short value => value,
+            _ => (long?)null
+        };
+
+        if (size > MaxConstantAllocation)
+        {
+            reasons.Add($"allocation larger than {MaxConstantAllocation}");
+        }
     }
 
     private static void CheckDbContextConversion(ITypeSymbol? type, List<string> reasons)
@@ -305,6 +386,7 @@ public static class DynamicApiSourceGuard
                     var original = (method.ReducedFrom ?? method).OriginalDefinition;
 
                     CheckMember(original, reasons);
+                    CheckRegexTimeout(original, reasons);
                     CheckType(method.ContainingType, reasons, ref usesCompensatable, original.Name);
                     CheckType(method.ReturnType, reasons, ref usesCompensatable);
 
@@ -332,6 +414,31 @@ public static class DynamicApiSourceGuard
                 CheckType(eventSymbol.ContainingType, reasons, ref usesCompensatable, eventSymbol.Name);
                 break;
         }
+    }
+
+    private static void CheckRegexTimeout(IMethodSymbol method, List<string> reasons)
+    {
+        if (method.ContainingType is null || Display(method.ContainingType.OriginalDefinition) != RegexTypeName)
+        {
+            return;
+        }
+
+        if (!method.IsStatic && method.MethodKind != MethodKind.Constructor)
+        {
+            return;
+        }
+
+        if (_regexMembersWithoutTimeout.Contains(method.Name))
+        {
+            return;
+        }
+
+        if (method.Parameters.Any(p => Display(p.Type) == TimeSpanTypeName))
+        {
+            return;
+        }
+
+        reasons.Add($"{RegexTypeName}.{(method.MethodKind == MethodKind.Constructor ? "ctor" : method.Name)} without a match timeout");
     }
 
     private static void CheckMember(ISymbol member, List<string> reasons)

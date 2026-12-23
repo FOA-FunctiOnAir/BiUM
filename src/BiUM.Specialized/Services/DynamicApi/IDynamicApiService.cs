@@ -11,7 +11,21 @@ public interface IDynamicApiService
 {
     Task<ApiResponse> PublishDomainDynamicApiAsync(Guid id, CancellationToken cancellationToken);
 
-    Task<ApiResponse> SaveDomainDynamicApiAsync(SaveDomainDynamicApiCommand command, CancellationToken cancellationToken);
+    Task<ApiResponse<Guid>> SaveDomainDynamicApiAsync(SaveDomainDynamicApiCommand command, CancellationToken cancellationToken);
+
+    Task<ApiResponse> UnpublishDomainDynamicApiAsync(Guid id, CancellationToken cancellationToken);
+
+    Task<ApiResponse> RepublishDomainDynamicApiVersionAsync(Guid versionId, CancellationToken cancellationToken);
+
+    Task<ApiResponse<IReadOnlyList<DomainDynamicApiVersionsDto>>> GetDomainDynamicApiVersionsAsync(Guid dynamicApiId, CancellationToken cancellationToken);
+
+    Task<ApiResponse<DomainDynamicApiVersionDto>> GetDomainDynamicApiVersionAsync(Guid id, CancellationToken cancellationToken);
+
+    Task<ApiResponse<DynamicApiValidationResultDto>> ValidateDomainDynamicApiAsync(ValidateDomainDynamicApiCommand command, CancellationToken cancellationToken);
+
+    Task<ApiResponse<DynamicApiTestResultDto>> TestDomainDynamicApiAsync(TestDomainDynamicApiCommand command, CancellationToken cancellationToken);
+
+    Task<ApiResponse<DynamicApiEditorMetadataDto>> GetDynamicApiEditorMetadataAsync(Guid applicationId, Guid microserviceId, CancellationToken cancellationToken);
 
     Task<ApiResponse> DeleteDomainDynamicApiAsync(Guid id, CancellationToken cancellationToken);
 
@@ -20,12 +34,7 @@ public interface IDynamicApiService
     Task<ApiResponse<DomainDynamicApiDto>> GetDomainDynamicApiByCodeAsync(string code, CancellationToken cancellationToken);
 
     Task<PaginatedApiResponse<DomainDynamicApisDto>> GetDomainDynamicApisAsync(
-        Guid? applicationId,
-        string? name,
-        string? code,
-        string? q,
-        int? pageStart,
-        int? pageSize,
+        GetDomainDynamicApisQuery query,
         CancellationToken cancellationToken);
 
     Task<object> ExecuteAsync(

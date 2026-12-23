@@ -173,7 +173,8 @@ public partial class DynamicApiService
         string sourceCode,
         bool requirePhysicalTable,
         ApiResponse response,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool syncTables = true)
     {
         var parseResult = DynamicApiEntityParser.Parse(sourceCode);
 
@@ -216,7 +217,10 @@ public partial class DynamicApiService
             return false;
         }
 
-        await SyncDynamicApiTablesAsync(domainDynamicApi.Id, parseResult.TableReferences, cancellationToken);
+        if (syncTables)
+        {
+            await SyncDynamicApiTablesAsync(domainDynamicApi.Id, parseResult.TableReferences, cancellationToken);
+        }
 
         return true;
     }

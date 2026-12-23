@@ -102,7 +102,7 @@ public class DynamicApiSourceGuardTests
         var result = CompileForTestContext("""
             var sb = new System.Text.StringBuilder();
             sb.Append(Environment.NewLine);
-            var ok = System.Text.RegularExpressions.Regex.IsMatch("abc", "b");
+            var ok = System.Text.RegularExpressions.Regex.IsMatch("abc", "b", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
             var json = System.Text.Json.JsonSerializer.Serialize(new { a = 1 });
             using var stream = new System.IO.MemoryStream();
             var hash = System.Security.Cryptography.SHA256.HashData(new byte[] { 1 });

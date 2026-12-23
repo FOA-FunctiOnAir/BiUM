@@ -25,4 +25,10 @@ internal sealed class TestNoOpCatalogDynamicApiService : DynamicApiService
         IEnumerable<DomainDynamicApiParameter> parameters,
         CancellationToken cancellationToken) =>
         Task.FromResult(new ApiResponse());
+
+    protected override Task<ApiResponse> DeactivateDynamicApiServicesAsync(
+        Guid microserviceId,
+        string code,
+        CancellationToken cancellationToken) =>
+        Task.FromResult(new ApiResponse());
 }

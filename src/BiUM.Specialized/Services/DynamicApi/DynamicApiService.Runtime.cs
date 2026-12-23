@@ -1,5 +1,6 @@
 using BiUM.Contract.Models.Api;
 using BiUM.Core.Constants;
+using BiUM.Specialized.Database;
 using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
@@ -19,7 +20,7 @@ public partial class DynamicApiService
         int? pageSize,
         CancellationToken cancellationToken)
     {
-        var version = await GetLatestRuntimeVersionAsync(code, cancellationToken);
+        var version = await GetPublishedRuntimeVersionAsync(code, cancellationToken);
 
         if (version.HttpType != expectedHttpType)
         {
@@ -118,6 +119,7 @@ public partial class DynamicApiService
             version.EntryPointTypeName!,
             cancellationToken);
 
+        var tenantId = CorrelationContext.TenantId;
         var context = new DynamicApiExecutionContext(
             DbContext,
             parameters,
@@ -126,14 +128,49 @@ public partial class DynamicApiService
             CorrelationContext,
             version.DynamicApiId,
             http,
-            new DynamicApiCache(version.DynamicApiId, _redisClient),
-            new DynamicApiMemoryCache(version.DynamicApiId, _memoryCache),
+            new DynamicApiCache(version.DynamicApiId, tenantId, _redisClient),
+            new DynamicApiMemoryCache(version.DynamicApiId, tenantId, _memoryCache),
             new DynamicApiEvents(_eventPublisher),
             _dbType,
             httpType == Ids.Parameter.HttpType.Values.Get,
             Math.Max(1, _options.TimeoutSeconds));
 
-        var result = await handler.ExecuteAsync(context, cancellationToken);
+        return await InvokeHandlerAsync(handler, context, httpType, cancellationToken);
+    }
+
+    internal async Task<object> InvokeHandlerAsync(
+        IDynamicApiHandler handler,
+        DynamicApiExecutionContext context,
+        Guid httpType,
+        CancellationToken cancellationToken)
+    {
+        var tenantId = CorrelationContext.TenantId;
+        var restrictTenant = tenantId is { } value && value != Guid.Empty && value != Ids.Customer.System.Id;
+        var writeBlocked = restrictTenant || httpType == Ids.Parameter.HttpType.Values.Get;
+        var efContext = DbContext as Microsoft.EntityFrameworkCore.DbContext;
+        using var scope = (DbContext as BaseDbContext)?.BeginDynamicApiScope(restrictTenant ? tenantId : null, writeBlocked);
+        object result;
+
+        try
+        {
+            result = await handler.ExecuteAsync(context, cancellationToken);
+        }
+        catch
+        {
+            if (writeBlocked)
+            {
+                efContext?.ChangeTracker.Clear();
+            }
+
+            throw;
+        }
+
+        if (writeBlocked && efContext is not null && efContext.ChangeTracker.HasChanges())
+        {
+            efContext.ChangeTracker.Clear();
+
+            throw new InvalidOperationException(DynamicApiDbWriteNotAllowedCode);
+        }
 
         if (result is ApiResponse)
         {
@@ -142,6 +179,8 @@ public partial class DynamicApiService
 
         throw new InvalidOperationException("dynamic_api_invalid_response_type");
     }
+
+    internal const string DynamicApiDbWriteNotAllowedCode = "dynamic_api_db_write_not_allowed";
 
     private static void EnsureRunnable(DynamicApiRuntimeVersion version)
     {
@@ -158,12 +197,27 @@ public partial class DynamicApiService
             .Select(v => v.CompiledAssembly)
             .FirstOrDefaultAsync(cancellationToken);
 
-    private async Task<DynamicApiRuntimeVersion> GetLatestRuntimeVersionAsync(string code, CancellationToken cancellationToken)
+    private async Task<DynamicApiRuntimeVersion> GetPublishedRuntimeVersionAsync(string code, CancellationToken cancellationToken)
     {
+        var definition = await DbContext.DomainDynamicApis
+            .AsNoTracking()
+            .Where(a => a.Code == code)
+            .Select(a => new { a.Id, a.Active, a.PublishedVersion })
+            .FirstOrDefaultAsync(cancellationToken) ?? throw new InvalidOperationException("dynamic_api_not_found");
+
+        if (!definition.Active)
+        {
+            throw new InvalidOperationException("dynamic_api_inactive");
+        }
+
+        if (definition.PublishedVersion is not { } publishedVersion)
+        {
+            throw new InvalidOperationException("dynamic_api_not_published");
+        }
+
         var version = await DbContext.DomainDynamicApiVersions
             .AsNoTracking()
-            .Where(v => v.Code == code)
-            .OrderByDescending(v => v.Version)
+            .Where(v => v.DynamicApiId == definition.Id && v.Version == publishedVersion)
             .Select(v => new DynamicApiRuntimeVersion(
                 v.Id,
                 v.DynamicApiId,

@@ -8,11 +8,13 @@ namespace BiUM.Specialized.Services.DynamicApi;
 public sealed class DynamicApiCache : IDynamicApiCache
 {
     private readonly Guid _dynamicApiId;
+    private readonly Guid? _tenantId;
     private readonly IRedisClient? _redisClient;
 
-    public DynamicApiCache(Guid dynamicApiId, IRedisClient? redisClient)
+    public DynamicApiCache(Guid dynamicApiId, Guid? tenantId, IRedisClient? redisClient)
     {
         _dynamicApiId = dynamicApiId;
+        _tenantId = tenantId;
         _redisClient = redisClient;
     }
 
@@ -50,7 +52,7 @@ public sealed class DynamicApiCache : IDynamicApiCache
         return redisClient.ExistsAsync(BuildKey(key));
     }
 
-    private string BuildKey(string key) => DynamicApiCacheKeyHelper.Build(_dynamicApiId, key);
+    private string BuildKey(string key) => DynamicApiCacheKeyHelper.Build(_dynamicApiId, _tenantId, key);
 
     private IRedisClient RequireRedisClient()
     {

@@ -187,6 +187,263 @@ public sealed class DynamicApiServiceRuntimeTests
         version.GetIndexes().Should().Contain(i => i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(DomainDynamicApiVersion.DynamicApiId), nameof(DomainDynamicApiVersion.Version) }));
     }
 
+    [Fact]
+    public async Task Republish_and_unpublish_follow_the_published_version()
+    {
+        await using var env = await TestEnvironment.CreateAsync(Ids.Customer.System.Id);
+        var command = NewCommand("lifecycle", "return new ApiResponse<int> { Value = 1 };");
+        await env.SaveAndPublishAsync(command);
+
+        command.SourceCode = "return new ApiResponse<int> { Value = 2 };";
+        (await env.SaveAsync(command)).Success.Should().BeTrue();
+
+        (await env.GetAsync(command.Id!.Value)).HasUnpublishedChanges.Should().BeTrue();
+        (await env.ExecuteAsync("lifecycle", Ids.Parameter.HttpType.Values.Post)).Should().BeOfType<ApiResponse<int>>().Which.Value.Should().Be(1);
+
+        (await env.PublishAsync(command.Id.Value)).Success.Should().BeTrue();
+
+        var published = await env.GetAsync(command.Id.Value);
+        published.PublishedVersion.Should().Be(2);
+        published.HasUnpublishedChanges.Should().BeFalse();
+        (await env.ExecuteAsync("lifecycle", Ids.Parameter.HttpType.Values.Post)).Should().BeOfType<ApiResponse<int>>().Which.Value.Should().Be(2);
+
+        var versions = await env.GetVersionsAsync(command.Id.Value);
+        versions.Select(v => v.Version).Should().Equal(2, 1);
+        versions.Single(v => v.Version == 2).IsPublished.Should().BeTrue();
+
+        (await env.RunAsync(service => service.RepublishDomainDynamicApiVersionAsync(versions.Single(v => v.Version == 1).Id, CancellationToken.None))).Success.Should().BeTrue();
+
+        (await env.ExecuteAsync("lifecycle", Ids.Parameter.HttpType.Values.Post)).Should().BeOfType<ApiResponse<int>>().Which.Value.Should().Be(1);
+        (await env.GetVersionsAsync(command.Id.Value)).Should().HaveCount(2);
+        (await env.GetAsync(command.Id.Value)).HasUnpublishedChanges.Should().BeTrue();
+
+        var deletePublished = await env.RunAsync(service => service.DeleteDomainDynamicApiAsync(command.Id.Value, CancellationToken.None));
+        deletePublished.Success.Should().BeFalse();
+
+        (await env.RunAsync(service => service.UnpublishDomainDynamicApiAsync(command.Id.Value, CancellationToken.None))).Success.Should().BeTrue();
+
+        var notPublished = () => env.ExecuteAsync("lifecycle", Ids.Parameter.HttpType.Values.Post);
+        (await notPublished.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("dynamic_api_not_published");
+
+        (await env.RunAsync(service => service.DeleteDomainDynamicApiAsync(command.Id.Value, CancellationToken.None))).Success.Should().BeTrue();
+
+        var notFound = () => env.ExecuteAsync("lifecycle", Ids.Parameter.HttpType.Values.Post);
+        (await notFound.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("dynamic_api_not_found");
+    }
+
+    [Fact]
+    public async Task Inactive_definition_is_not_executed_and_save_keeps_compile_status()
+    {
+        await using var env = await TestEnvironment.CreateAsync(Ids.Customer.System.Id);
+        var command = NewCommand("toggle", "return new ApiResponse<int> { Value = 5 };");
+        await env.SaveAndPublishAsync(command);
+
+        command.Active = false;
+        var saved = await env.SaveAsync(command);
+        saved.Success.Should().BeTrue();
+
+        var definition = await env.ReadDefinitionAsync(command.Id!.Value);
+        definition.Active.Should().BeFalse();
+        definition.CompileStatusType.Should().Be(Ids.Parameter.DynamicApiCompileStatus.Values.Success);
+
+        var inactive = () => env.ExecuteAsync("toggle", Ids.Parameter.HttpType.Values.Post);
+        (await inactive.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("dynamic_api_inactive");
+
+        command.Active = null;
+        (await env.SaveAsync(command)).Success.Should().BeTrue();
+        (await env.ReadDefinitionAsync(command.Id.Value)).Active.Should().BeFalse();
+
+        command.Active = true;
+        (await env.SaveAsync(command)).Success.Should().BeTrue();
+        (await env.ExecuteAsync("toggle", Ids.Parameter.HttpType.Values.Post)).Should().BeOfType<ApiResponse<int>>().Which.Value.Should().Be(5);
+    }
+
+    [Fact]
+    public async Task New_definition_is_active_and_save_returns_its_id()
+    {
+        await using var env = await TestEnvironment.CreateAsync(Ids.Customer.System.Id);
+        var command = NewCommand("created", "return new ApiResponse();");
+        command.Id = null;
+        command.Active = false;
+        command.Description = "desc";
+
+        var saved = await env.SaveAsync(command);
+
+        saved.Success.Should().BeTrue();
+        var id = saved.Should().BeOfType<ApiResponse<Guid>>().Which.Value;
+        id.Should().NotBe(Guid.Empty);
+
+        var definition = await env.ReadDefinitionAsync(id);
+        definition.Active.Should().BeTrue();
+        definition.Description.Should().Be("desc");
+        definition.PublishedVersion.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Firm_tenant_handler_sees_own_system_and_shared_rows_only()
+    {
+        await using var env = await TestEnvironment.CreateAsync(FirmTenantId);
+        await env.SeedTenantRowsAsync(FirmTenantId, OtherTenantId);
+        await env.SaveAndPublishAsync(NewCommand("count", "return new ApiResponse<int> { Value = await ctx.Db.TestTenantEntities.CountAsync(cancellationToken) };", Ids.Parameter.HttpType.Values.Get));
+
+        var result = await env.ExecuteAsync("count", Ids.Parameter.HttpType.Values.Get);
+
+        result.Should().BeOfType<ApiResponse<int>>().Which.Value.Should().Be(3);
+        (await env.CountTenantRowsAsync()).Should().Be(4);
+    }
+
+    [Fact]
+    public async Task System_tenant_handler_sees_all_rows()
+    {
+        await using var env = await TestEnvironment.CreateAsync(Ids.Customer.System.Id);
+        await env.SeedTenantRowsAsync(FirmTenantId, OtherTenantId);
+        await env.SaveAndPublishAsync(NewCommand("count", "return new ApiResponse<int> { Value = await ctx.Db.TestTenantEntities.CountAsync(cancellationToken) };", Ids.Parameter.HttpType.Values.Get));
+
+        var result = await env.ExecuteAsync("count", Ids.Parameter.HttpType.Values.Get);
+
+        result.Should().BeOfType<ApiResponse<int>>().Which.Value.Should().Be(4);
+    }
+
+    [Fact]
+    public async Task Firm_tenant_handler_cannot_write_through_db()
+    {
+        await using var env = await TestEnvironment.CreateAsync(FirmTenantId);
+        await env.SaveAndPublishAsync(NewCommand("write", """
+            ctx.Db.TestTenantEntities.Add(new BiUM.Tests.Helpers.TestTenantEntity { Name = "x" });
+            await ctx.Db.SaveChangesAsync(cancellationToken);
+            return new ApiResponse();
+            """));
+
+        var act = () => env.ExecuteAsync("write", Ids.Parameter.HttpType.Values.Post);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("dynamic_api_db_write_not_allowed");
+        (await env.CountTenantRowsAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Firm_tenant_handler_cannot_leave_unsaved_changes()
+    {
+        await using var env = await TestEnvironment.CreateAsync(FirmTenantId);
+        await env.SaveAndPublishAsync(NewCommand("track", """
+            ctx.Db.TestTenantEntities.Add(new BiUM.Tests.Helpers.TestTenantEntity { Name = "x" });
+            return new ApiResponse();
+            """));
+
+        var act = () => env.ExecuteAsync("track", Ids.Parameter.HttpType.Values.Post);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("dynamic_api_db_write_not_allowed");
+    }
+
+    [Fact]
+    public async Task System_tenant_handler_can_write_through_db()
+    {
+        await using var env = await TestEnvironment.CreateAsync(Ids.Customer.System.Id);
+        await env.SaveAndPublishAsync(NewCommand("write", """
+            ctx.Db.TestTenantEntities.Add(new BiUM.Tests.Helpers.TestTenantEntity { Name = "x" });
+            await ctx.Db.SaveChangesAsync(cancellationToken);
+            return new ApiResponse();
+            """));
+
+        await env.ExecuteAndCommitAsync("write", Ids.Parameter.HttpType.Values.Post);
+
+        (await env.CountTenantRowsAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Validate_returns_diagnostics_without_saving()
+    {
+        await using var env = await TestEnvironment.CreateAsync(Ids.Customer.System.Id);
+
+        var invalid = await env.RunAsync(service => service.ValidateDomainDynamicApiAsync(new ValidateDomainDynamicApiCommand
+        {
+            ApplicationId = ApplicationId,
+            MicroserviceId = MicroserviceId,
+            HttpType = Ids.Parameter.HttpType.Values.Post,
+            SourceCode = "var a = 1;\nint b = \"x\";\nreturn new ApiResponse();"
+        }, CancellationToken.None));
+
+        invalid.Success.Should().BeTrue();
+        invalid.Value!.Success.Should().BeFalse();
+        invalid.Value.Diagnostics.Should().Contain(d => d.StartLine == 2);
+
+        var valid = await env.RunAsync(service => service.ValidateDomainDynamicApiAsync(new ValidateDomainDynamicApiCommand
+        {
+            ApplicationId = ApplicationId,
+            MicroserviceId = MicroserviceId,
+            HttpType = Ids.Parameter.HttpType.Values.Post,
+            SourceCode = "return new ApiResponse<int> { Value = 1 };"
+        }, CancellationToken.None));
+
+        valid.Value!.Success.Should().BeTrue();
+        valid.Value.Diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Test_runs_source_and_always_rolls_back()
+    {
+        await using var env = await TestEnvironment.CreateAsync(Ids.Customer.System.Id);
+        var serviceId = Guid.NewGuid();
+
+        var result = await env.RunTestAsync(new TestDomainDynamicApiCommand
+        {
+            ApplicationId = ApplicationId,
+            MicroserviceId = MicroserviceId,
+            HttpType = Ids.Parameter.HttpType.Values.Post,
+            Parameters = new Dictionary<string, object?> { ["name"] = "x" },
+            HttpMocks = [new DynamicApiTestHttpMock { ServiceId = serviceId, Response = System.Text.Json.JsonDocument.Parse("41").RootElement }],
+            SourceCode = $$"""
+                ctx.Db.TestTenantEntities.Add(new BiUM.Tests.Helpers.TestTenantEntity { Name = "x" });
+                await ctx.Db.SaveChangesAsync(cancellationToken);
+                var mocked = await ctx.Http.CallService<int>(Guid.Parse("{{serviceId}}"), cancellationToken: cancellationToken);
+                var missing = await ctx.Http.Get<int>("/api/other", cancellationToken: cancellationToken);
+                await ctx.Events.PublishAsync("code", cancellationToken);
+                await ctx.Cache.SetAsync("k", 1, cancellationToken: cancellationToken);
+                return new ApiResponse<int> { Value = mocked.Value + 1 + (missing.Success ? 100 : 0) };
+                """
+        });
+
+        result.Success.Should().BeTrue(result.Error);
+        result.Result.Should().BeOfType<System.Text.Json.JsonElement>().Which.GetProperty("value").GetInt32().Should().Be(42);
+        result.HttpCalls.Should().HaveCount(2);
+        result.HttpCalls.Should().Contain(c => c.Mocked && c.Target == serviceId.ToString());
+        result.HttpCalls.Should().Contain(c => !c.Mocked && c.Target == "/api/other");
+        result.Events.Should().ContainSingle(e => e.EventCode == "code");
+        (await env.CountTenantRowsAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Test_of_get_api_blocks_writes_and_reports_compile_errors()
+    {
+        await using var env = await TestEnvironment.CreateAsync(Ids.Customer.System.Id);
+
+        var write = await env.RunTestAsync(new TestDomainDynamicApiCommand
+        {
+            ApplicationId = ApplicationId,
+            MicroserviceId = MicroserviceId,
+            HttpType = Ids.Parameter.HttpType.Values.Get,
+            SourceCode = """
+                ctx.Db.TestTenantEntities.Add(new BiUM.Tests.Helpers.TestTenantEntity { Name = "x" });
+                await ctx.Db.SaveChangesAsync(cancellationToken);
+                return new ApiResponse();
+                """
+        });
+
+        write.Success.Should().BeFalse();
+        write.Error.Should().Contain("dynamic_api_db_write_not_allowed");
+        (await env.CountTenantRowsAsync()).Should().Be(0);
+
+        var broken = await env.RunTestAsync(new TestDomainDynamicApiCommand
+        {
+            ApplicationId = ApplicationId,
+            MicroserviceId = MicroserviceId,
+            HttpType = Ids.Parameter.HttpType.Values.Post,
+            SourceCode = "return new ApiResponse<int> { Value = MissingSymbol };"
+        });
+
+        broken.Success.Should().BeFalse();
+        broken.Diagnostics.Should().Contain(d => d.Code == "CS0103" && d.StartLine == 1);
+    }
+
     private static SaveDomainDynamicApiCommand NewCommand(string code, string source, Guid? httpType = null) =>
         new()
         {
@@ -246,7 +503,7 @@ public sealed class DynamicApiServiceRuntimeTests
             return new TestEnvironment(provider, path, correlation.Context);
         }
 
-        public async Task<ApiResponse> SaveAsync(SaveDomainDynamicApiCommand command)
+        public async Task<ApiResponse<Guid>> SaveAsync(SaveDomainDynamicApiCommand command)
         {
             UseCorrelation();
             using var scope = _provider.CreateScope();
@@ -284,6 +541,69 @@ public sealed class DynamicApiServiceRuntimeTests
             var service = (DynamicApiService)scope.ServiceProvider.GetRequiredService<IDynamicApiService>();
 
             return await service.ExecuteAsync(code, httpType, [], null, null, CancellationToken.None);
+        }
+
+        public async Task<TResponse> RunAsync<TResponse>(Func<DynamicApiService, Task<TResponse>> action)
+            where TResponse : ApiResponse
+        {
+            UseCorrelation();
+            using var scope = _provider.CreateScope();
+            var service = (DynamicApiService)scope.ServiceProvider.GetRequiredService<IDynamicApiService>();
+
+            var response = await action(service);
+            await CompleteAsync(scope, response.Success);
+
+            return response;
+        }
+
+        public async Task<DomainDynamicApiDto> GetAsync(Guid id) =>
+            (await RunAsync(service => service.GetDomainDynamicApiAsync(id, CancellationToken.None))).Value!;
+
+        public async Task<IReadOnlyList<DomainDynamicApiVersionsDto>> GetVersionsAsync(Guid id) =>
+            (await RunAsync(service => service.GetDomainDynamicApiVersionsAsync(id, CancellationToken.None))).Value!;
+
+        public async Task<DynamicApiTestResultDto> RunTestAsync(TestDomainDynamicApiCommand command)
+        {
+            var response = await RunAsync(service => service.TestDomainDynamicApiAsync(command, CancellationToken.None));
+
+            response.Success.Should().BeTrue(string.Join("; ", response.Messages.Select(m => m.Message)));
+
+            return response.Value!;
+        }
+
+        public async Task ExecuteAndCommitAsync(string code, Guid httpType)
+        {
+            UseCorrelation();
+            using var scope = _provider.CreateScope();
+            var service = (DynamicApiService)scope.ServiceProvider.GetRequiredService<IDynamicApiService>();
+
+            _ = await service.ExecuteAsync(code, httpType, [], null, null, CancellationToken.None);
+            await CompleteAsync(scope, commit: true);
+        }
+
+        public async Task SeedTenantRowsAsync(Guid ownTenantId, Guid otherTenantId)
+        {
+            UseCorrelation();
+            using var scope = _provider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<TestBiDbContext>();
+            var shared = new TestTenantEntity { Id = Guid.NewGuid(), TenantId = ownTenantId, Name = "shared" };
+
+            db.TestTenantEntities.AddRange(
+                new TestTenantEntity { Id = Guid.NewGuid(), TenantId = ownTenantId, Name = "own" },
+                new TestTenantEntity { Id = Guid.NewGuid(), TenantId = otherTenantId, Name = "other" },
+                new TestTenantEntity { Id = Guid.NewGuid(), TenantId = Ids.Customer.System.Id, Name = "system" },
+                shared);
+            _ = await db.SaveChangesAsync();
+            _ = await db.TestTenantEntities.Where(x => x.Id == shared.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.TenantId, Guid.Empty));
+            await CompleteAsync(scope, commit: true);
+        }
+
+        public async Task<int> CountTenantRowsAsync()
+        {
+            UseCorrelation();
+            using var scope = _provider.CreateScope();
+
+            return await scope.ServiceProvider.GetRequiredService<TestBiDbContext>().TestTenantEntities.CountAsync();
         }
 
         public async Task<DomainDynamicApi> ReadDefinitionAsync(Guid id)

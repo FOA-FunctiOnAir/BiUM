@@ -161,7 +161,7 @@ public static partial class DynamicApiEntityCodegen
         return sanitized;
     }
 
-    private static string ToPropertyName(string columnName)
+    internal static string ToPropertyName(string columnName)
     {
         var parts = columnName.Split('_', StringSplitOptions.RemoveEmptyEntries);
         var sb = new StringBuilder();

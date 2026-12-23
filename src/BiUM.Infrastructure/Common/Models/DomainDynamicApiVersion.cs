@@ -38,7 +38,11 @@ public class DomainDynamicApiVersion : BaseEntity
     [Column("ENTRY_POINT_TYPE_NAME")]
     public string? EntryPointTypeName { get; set; }
 
+    [Column("COMPENSATIBLE")]
+    public bool Compensatible { get; set; }
+
     [ForeignKey(nameof(DynamicApiId))]
+    [InverseProperty(nameof(DomainDynamicApi.DynamicApiVersions))]
     [JsonIgnore]
     public DomainDynamicApi DynamicApi { get; private set; } = null!;
 

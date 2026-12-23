@@ -157,6 +157,41 @@ public sealed class DynamicApiRuntimeCache : IDisposable
         return handler;
     }
 
+    internal static IsolatedHandler LoadIsolated(byte[] assemblyBytes, string entryPointTypeName)
+    {
+        var loadContext = new DynamicApiAssemblyLoadContext();
+
+        try
+        {
+            using var stream = new MemoryStream(assemblyBytes);
+            var assembly = loadContext.LoadFromStream(stream);
+            var type = assembly.GetType(entryPointTypeName, throwOnError: true)!;
+
+            return new IsolatedHandler((IDynamicApiHandler)Activator.CreateInstance(type)!, loadContext);
+        }
+        catch
+        {
+            loadContext.Unload();
+
+            throw;
+        }
+    }
+
+    internal sealed class IsolatedHandler : IDisposable
+    {
+        private readonly AssemblyLoadContext _loadContext;
+
+        public IsolatedHandler(IDynamicApiHandler handler, AssemblyLoadContext loadContext)
+        {
+            Handler = handler;
+            _loadContext = loadContext;
+        }
+
+        public IDynamicApiHandler Handler { get; }
+
+        public void Dispose() => _loadContext.Unload();
+    }
+
     private sealed record LoadedHandler(IDynamicApiHandler Handler, AssemblyLoadContext LoadContext);
 
     private sealed class DynamicApiAssemblyLoadContext : AssemblyLoadContext

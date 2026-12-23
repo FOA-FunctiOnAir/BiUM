@@ -20,6 +20,9 @@ public class DomainDynamicApi : TenantBaseEntity
     [Column("NAME")]
     public required string Name { get; set; }
 
+    [Column("DESCRIPTION")]
+    public string? Description { get; set; }
+
     [Column("MICROSERVICE_ID")]
     public Guid MicroserviceId { get; set; }
 
@@ -41,6 +44,9 @@ public class DomainDynamicApi : TenantBaseEntity
     [Column("COMPILE_ERROR")]
     public string? CompileError { get; set; }
 
+    [Column("PUBLISHED_VERSION")]
+    public int? PublishedVersion { get; set; }
+
     [JsonIgnore]
     public ICollection<DomainDynamicApiTranslation> DomainDynamicApiTranslations { get; } = [];
 
@@ -49,4 +55,7 @@ public class DomainDynamicApi : TenantBaseEntity
 
     [JsonIgnore]
     public ICollection<DomainDynamicApiTable> DynamicApiTables { get; } = [];
+
+    [JsonIgnore]
+    public ICollection<DomainDynamicApiVersion> DynamicApiVersions { get; } = [];
 }

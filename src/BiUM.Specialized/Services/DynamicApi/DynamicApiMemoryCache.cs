@@ -8,11 +8,13 @@ namespace BiUM.Specialized.Services.DynamicApi;
 public sealed class DynamicApiMemoryCache : IDynamicApiMemoryCache
 {
     private readonly Guid _dynamicApiId;
+    private readonly Guid? _tenantId;
     private readonly IMemoryCache _memoryCache;
 
-    public DynamicApiMemoryCache(Guid dynamicApiId, IMemoryCache memoryCache)
+    public DynamicApiMemoryCache(Guid dynamicApiId, Guid? tenantId, IMemoryCache memoryCache)
     {
         _dynamicApiId = dynamicApiId;
+        _tenantId = tenantId;
         _memoryCache = memoryCache;
     }
 
@@ -47,5 +49,5 @@ public sealed class DynamicApiMemoryCache : IDynamicApiMemoryCache
         return Task.FromResult(_memoryCache.TryGetValue(BuildKey(key), out _));
     }
 
-    private string BuildKey(string key) => DynamicApiCacheKeyHelper.Build(_dynamicApiId, key);
+    private string BuildKey(string key) => DynamicApiCacheKeyHelper.Build(_dynamicApiId, _tenantId, key);
 }

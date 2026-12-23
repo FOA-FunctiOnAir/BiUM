@@ -72,6 +72,8 @@ public partial class DynamicApiService
 
         if (compile is null)
         {
+            await PersistCompileFailureAsync(domainDynamicApi.Id, string.Join("; ", response.Messages.Select(m => m.Message)), cancellationToken);
+
             return response;
         }
 
@@ -109,7 +111,9 @@ public partial class DynamicApiService
             SourceCode = domainDynamicApi.SourceCode,
             CompiledAssembly = compileResult.AssemblyBytes,
             AssemblyHash = compileResult.AssemblyHash,
-            EntryPointTypeName = compileResult.EntryPointTypeName
+            EntryPointTypeName = compileResult.EntryPointTypeName,
+            Compensatible = domainDynamicApi.HttpType != Ids.Parameter.HttpType.Values.Get &&
+                (compileResult.UsesCompensatableEntities || compile.UsesCompensatableTables)
         };
 
         foreach (var param in domainDynamicApi.DynamicApiParameters)
@@ -125,9 +129,8 @@ public partial class DynamicApiService
 
         domainDynamicApi.CompileStatusType = Ids.Parameter.DynamicApiCompileStatus.Values.Success;
         domainDynamicApi.CompileError = null;
-        domainDynamicApi.Compensatible =
-            domainDynamicApi.HttpType != Ids.Parameter.HttpType.Values.Get &&
-            (compileResult.UsesCompensatableEntities || compile.UsesCompensatableTables);
+        domainDynamicApi.Compensatible = version.Compensatible;
+        domainDynamicApi.PublishedVersion = newVersionNumber;
 
         _ = DbContext.DomainDynamicApiVersions.Add(version);
         _ = DbContext.DomainDynamicApis.Update(domainDynamicApi);

@@ -15,4 +15,6 @@ public sealed class TestBiDbContext : BaseDbContext
     }
 
     public DbSet<TestCompensatableEntity> TestCompensatableEntities => Set<TestCompensatableEntity>();
+
+    public DbSet<TestTenantEntity> TestTenantEntities => Set<TestTenantEntity>();
 }

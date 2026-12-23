@@ -16,6 +16,11 @@ public partial class Ids
             public static Guid Id = Guid.Parse("01a05cf2-c627-7994-a7d2-31ab0d3993d8");
         }
 
+        public static class DeactivateDynamicApiServices
+        {
+            public static Guid Id = Guid.Parse("01a2a2d2-3e14-7472-a801-237c04d03076");
+        }
+
         public static class PreviewInternalService
         {
             public static Guid Id = Guid.Parse("01a162ee-4335-722a-b9a4-b924ec99ef36");

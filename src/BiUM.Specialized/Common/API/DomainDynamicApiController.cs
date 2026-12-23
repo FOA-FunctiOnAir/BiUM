@@ -29,9 +29,35 @@ public class DomainDynamicApiController : ApiControllerBase
 
     [HttpPost]
     [CompensatableApi]
-    public Task<ApiResponse> SaveDomainDynamicApiAsync([FromBody] SaveDomainDynamicApiCommand command, CancellationToken cancellationToken)
+    public Task<ApiResponse<Guid>> SaveDomainDynamicApiAsync([FromBody] SaveDomainDynamicApiCommand command, CancellationToken cancellationToken)
     {
         return _dynamicApiService.SaveDomainDynamicApiAsync(command, cancellationToken);
+    }
+
+    [HttpPost]
+    [CompensatableApi]
+    public Task<ApiResponse> UnpublishDomainDynamicApiAsync([FromBody] UnpublishDomainDynamicApiCommand command, CancellationToken cancellationToken)
+    {
+        return _dynamicApiService.UnpublishDomainDynamicApiAsync(command.Id!.Value, cancellationToken);
+    }
+
+    [HttpPost]
+    [CompensatableApi]
+    public Task<ApiResponse> RepublishDomainDynamicApiVersionAsync([FromBody] RepublishDomainDynamicApiVersionCommand command, CancellationToken cancellationToken)
+    {
+        return _dynamicApiService.RepublishDomainDynamicApiVersionAsync(command.Id!.Value, cancellationToken);
+    }
+
+    [HttpPost]
+    public Task<ApiResponse<DynamicApiValidationResultDto>> ValidateDomainDynamicApiAsync([FromBody] ValidateDomainDynamicApiCommand command, CancellationToken cancellationToken)
+    {
+        return _dynamicApiService.ValidateDomainDynamicApiAsync(command, cancellationToken);
+    }
+
+    [HttpPost]
+    public Task<ApiResponse<DynamicApiTestResultDto>> TestDomainDynamicApiAsync([FromBody] TestDomainDynamicApiCommand command, CancellationToken cancellationToken)
+    {
+        return _dynamicApiService.TestDomainDynamicApiAsync(command, cancellationToken);
     }
 
     [HttpDelete]
@@ -58,14 +84,31 @@ public class DomainDynamicApiController : ApiControllerBase
     [HttpGet]
     public Task<PaginatedApiResponse<DomainDynamicApisDto>> GetDomainDynamicApisAsync([FromQuery] GetDomainDynamicApisQuery query, CancellationToken cancellationToken)
     {
-        return _dynamicApiService.GetDomainDynamicApisAsync(
-            query.ApplicationId,
-            query.Name,
-            query.Code,
-            query.Q,
-            query.PageStart,
-            query.PageSize,
-            cancellationToken);
+        return _dynamicApiService.GetDomainDynamicApisAsync(query, cancellationToken);
+    }
+
+    [HttpGet]
+    public Task<ApiResponse<IReadOnlyList<DomainDynamicApiVersionsDto>>> GetDomainDynamicApiVersionsAsync(
+        [FromQuery] GetDomainDynamicApiVersionsQuery query,
+        CancellationToken cancellationToken)
+    {
+        return _dynamicApiService.GetDomainDynamicApiVersionsAsync(query.DynamicApiId, cancellationToken);
+    }
+
+    [HttpGet]
+    public Task<ApiResponse<DomainDynamicApiVersionDto>> GetDomainDynamicApiVersionAsync(string id, CancellationToken cancellationToken)
+    {
+        Guid.TryParse(id, out var guidId);
+
+        return _dynamicApiService.GetDomainDynamicApiVersionAsync(guidId, cancellationToken);
+    }
+
+    [HttpGet]
+    public Task<ApiResponse<DynamicApiEditorMetadataDto>> GetDynamicApiEditorMetadataAsync(
+        [FromQuery] GetDynamicApiEditorMetadataQuery query,
+        CancellationToken cancellationToken)
+    {
+        return _dynamicApiService.GetDynamicApiEditorMetadataAsync(query.ApplicationId, query.MicroserviceId, cancellationToken);
     }
 
     [HttpGet]

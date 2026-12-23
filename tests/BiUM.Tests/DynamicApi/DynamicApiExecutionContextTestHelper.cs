@@ -21,7 +21,9 @@ internal static class DynamicApiExecutionContextTestHelper
         string databaseType = DynamicApiSchemaRules.DbTypePostgresql,
         IMemoryCache? memoryCache = null,
         bool isReadOnlyRequest = false,
-        IDynamicApiEvents? events = null)
+        IDynamicApiEvents? events = null,
+        Guid? tenantId = null,
+        IDynamicApiHttp? http = null)
     {
         var apiId = dynamicApiId ?? Guid.Empty;
         memoryCache ??= new MemoryCache(new MemoryCacheOptions());
@@ -33,9 +35,9 @@ internal static class DynamicApiExecutionContextTestHelper
             pageSize,
             correlation,
             apiId,
-            new DynamicApiHttp(Mock.Of<IHttpClientsService>()),
-            new DynamicApiCache(apiId, null),
-            new DynamicApiMemoryCache(apiId, memoryCache),
+            http ?? new DynamicApiHttp(Mock.Of<IHttpClientsService>()),
+            new DynamicApiCache(apiId, tenantId, null),
+            new DynamicApiMemoryCache(apiId, tenantId, memoryCache),
             events ?? new DynamicApiEvents(new NoOpDynamicApiEventPublisher()),
             databaseType,
             isReadOnlyRequest);

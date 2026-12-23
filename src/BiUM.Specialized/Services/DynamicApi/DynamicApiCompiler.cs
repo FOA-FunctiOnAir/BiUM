@@ -19,6 +19,7 @@ public sealed class DynamicApiCompileResult
     public string? EntryPointTypeName { get; init; }
     public string? AssemblyHash { get; init; }
     public string? Error { get; init; }
+    public IReadOnlyList<DynamicApiDiagnostic> Diagnostics { get; init; } = [];
     public bool UsesCompensatableEntities { get; init; }
 }
 
@@ -45,8 +46,17 @@ public static class DynamicApiCompiler
             UsesDynamicTables = false
         });
 
+    private static readonly string[] _generatedIdentifiers = ["__db", "__dynamicTables"];
+
     public static DynamicApiCompileResult Compile(DynamicApiCompileRequest request)
     {
+        var structureErrors = DynamicApiSourcePreValidator.Validate(request.HandlerSourceCode, _generatedIdentifiers);
+
+        if (structureErrors.Count > 0)
+        {
+            return Failed(structureErrors);
+        }
+
         var className = $"Handler_{SanitizeTypeSeed(request.TypeNameSeed)}";
         var entryPointTypeName = $"BiUM.DynamicApi.Generated.{className}";
         var (handlerSource, userLineOffset, generatedStatementCount) = BuildHandlerSource(
@@ -73,23 +83,42 @@ public static class DynamicApiCompiler
 
         var errors = compilation.GetDiagnostics()
             .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .Select(d => d.ToString())
+            .Select(d => ToDiagnostic(d, handlerTree, userLineOffset))
             .ToList();
 
         if (errors.Count > 0)
         {
-            return Failed(string.Join(Environment.NewLine, errors));
+            return Failed(errors);
         }
 
+        if (!HasExpectedShape(handlerTree, className))
+        {
+            return Failed(
+            [
+                new DynamicApiDiagnostic
+                {
+                    Severity = DynamicApiDiagnostic.ErrorSeverity,
+                    Code = DynamicApiSourcePreValidator.StructureCode,
+                    Message = "The source must be a method body; declaring members or types is not allowed."
+                }
+            ]);
+        }
+
+        var semanticModel = compilation.GetSemanticModel(handlerTree);
         var userStatements = GetUserStatements(handlerTree, generatedStatementCount);
-        var guard = DynamicApiSourceGuard.Analyze(compilation.GetSemanticModel(handlerTree), userStatements, userLineOffset);
+        var guard = DynamicApiSourceGuard.Analyze(semanticModel, userStatements, userLineOffset);
 
         if (guard.Violations.Count > 0)
         {
-            return Failed($"{ForbiddenApiCode}: {string.Join("; ", guard.Violations)}");
+            return new DynamicApiCompileResult
+            {
+                Success = false,
+                Error = $"{ForbiddenApiCode}: {string.Join("; ", guard.Violations)}",
+                Diagnostics = guard.Diagnostics
+            };
         }
 
-        var rewrittenTree = RewriteForCancellation(handlerTree, generatedStatementCount);
+        var rewrittenTree = RewriteForCancellation(handlerTree, generatedStatementCount, semanticModel);
         var finalCompilation = compilation.ReplaceSyntaxTree(handlerTree, rewrittenTree);
 
         using var ms = new MemoryStream();
@@ -99,9 +128,10 @@ public static class DynamicApiCompiler
         {
             var emitErrors = emitResult.Diagnostics
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
-                .Select(d => d.ToString());
+                .Select(d => ToDiagnostic(d, null, userLineOffset))
+                .ToList();
 
-            return Failed(string.Join(Environment.NewLine, emitErrors));
+            return Failed(emitErrors);
         }
 
         var bytes = ms.ToArray();
@@ -118,12 +148,58 @@ public static class DynamicApiCompiler
 
     public const string ForbiddenApiCode = "dynamic_api_forbidden_api";
 
-    private static DynamicApiCompileResult Failed(string error) =>
+    private static DynamicApiCompileResult Failed(IReadOnlyList<DynamicApiDiagnostic> diagnostics) =>
         new()
         {
             Success = false,
-            Error = error
+            Error = string.Join(Environment.NewLine, diagnostics.Select(d => d.ToString())),
+            Diagnostics = diagnostics
         };
+
+    private static DynamicApiDiagnostic ToDiagnostic(Diagnostic diagnostic, SyntaxTree? handlerTree, int userLineOffset)
+    {
+        var location = diagnostic.Location;
+        var inUserSource = handlerTree is not null && location.IsInSource && location.SourceTree == handlerTree;
+        var span = location.GetLineSpan();
+        var startLine = span.StartLinePosition.Line - userLineOffset + 1;
+        var endLine = span.EndLinePosition.Line - userLineOffset + 1;
+
+        if (!inUserSource || startLine < 1)
+        {
+            return new DynamicApiDiagnostic
+            {
+                Severity = DynamicApiDiagnostic.ErrorSeverity,
+                Code = diagnostic.Id,
+                Message = diagnostic.GetMessage()
+            };
+        }
+
+        return new DynamicApiDiagnostic
+        {
+            Severity = DynamicApiDiagnostic.ErrorSeverity,
+            Code = diagnostic.Id,
+            Message = diagnostic.GetMessage(),
+            StartLine = startLine,
+            StartColumn = span.StartLinePosition.Character + 1,
+            EndLine = Math.Max(startLine, endLine),
+            EndColumn = span.EndLinePosition.Character + 1
+        };
+    }
+
+    private static bool HasExpectedShape(SyntaxTree handlerTree, string className)
+    {
+        var root = (CompilationUnitSyntax)handlerTree.GetRoot();
+
+        if (root.Members.Count != 1 || root.Members[0] is not FileScopedNamespaceDeclarationSyntax ns || ns.Members.Count != 1)
+        {
+            return false;
+        }
+
+        return ns.Members[0] is ClassDeclarationSyntax handlerClass &&
+               handlerClass.Identifier.Text == className &&
+               handlerClass.Members.Count == 1 &&
+               handlerClass.Members[0] is MethodDeclarationSyntax { Identifier.Text: nameof(IDynamicApiHandler.ExecuteAsync) };
+    }
 
     private static List<SyntaxNode> GetUserStatements(SyntaxTree handlerTree, int generatedStatementCount)
     {
@@ -139,11 +215,11 @@ public static class DynamicApiCompiler
             .First(m => m.Identifier.Text == nameof(IDynamicApiHandler.ExecuteAsync))
             .Body!;
 
-    private static SyntaxTree RewriteForCancellation(SyntaxTree handlerTree, int generatedStatementCount)
+    private static SyntaxTree RewriteForCancellation(SyntaxTree handlerTree, int generatedStatementCount, SemanticModel semanticModel)
     {
         var root = handlerTree.GetRoot();
         var body = GetHandlerBody(handlerTree);
-        var rewriter = new DynamicApiCancellationRewriter();
+        var rewriter = new DynamicApiCancellationRewriter(semanticModel);
         var statements = body.Statements
             .Select((statement, index) => index < generatedStatementCount ? statement : (StatementSyntax)rewriter.Visit(statement))
             .ToList();

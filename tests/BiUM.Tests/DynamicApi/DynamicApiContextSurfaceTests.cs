@@ -31,8 +31,31 @@ public class DynamicApiContextSurfaceTests
 
         await ctx.MemoryCache.SetAsync("result", 42);
 
-        memoryCache.TryGetValue($"{apiId}-result", out int value).Should().BeTrue();
+        memoryCache.TryGetValue($"{apiId}-{Guid.Empty}-result", out int value).Should().BeTrue();
         value.Should().Be(42);
+    }
+
+    [Fact]
+    public async Task Memory_cache_is_isolated_per_tenant()
+    {
+        var apiId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var tenantA = DynamicApiExecutionContextTestHelper.Create(
+            Mock.Of<BiUM.Specialized.Database.IDbContext>(),
+            dynamicApiId: apiId,
+            memoryCache: memoryCache,
+            tenantId: Guid.NewGuid());
+        var tenantB = DynamicApiExecutionContextTestHelper.Create(
+            Mock.Of<BiUM.Specialized.Database.IDbContext>(),
+            dynamicApiId: apiId,
+            memoryCache: memoryCache,
+            tenantId: Guid.NewGuid());
+
+        await tenantA.MemoryCache.SetAsync("result", 42);
+
+        (await tenantA.MemoryCache.ExistsAsync("result")).Should().BeTrue();
+        (await tenantB.MemoryCache.ExistsAsync("result")).Should().BeFalse();
+        (await tenantB.MemoryCache.GetAsync<int>("result")).Should().Be(0);
     }
 
     [Fact]

@@ -393,6 +393,11 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
             return;
         }
 
+        if (dbContext is BaseDbContext { DynamicApiWriteBlocked: true } && dbContext.ChangeTracker.HasChanges())
+        {
+            throw new InvalidOperationException("dynamic_api_db_write_not_allowed");
+        }
+
         var http = _httpContextAccessor?.HttpContext;
 
         if (http is null)

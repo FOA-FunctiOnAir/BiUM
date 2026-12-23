@@ -1,6 +1,7 @@
 using BiUM.Core.Authorization;
 using BiUM.Core.Common.Configs;
 using BiUM.Core.Compensation;
+using BiUM.Core.Constants;
 using BiUM.Infrastructure.Common.Models;
 using BiUM.Infrastructure.Persistence.Extensions;
 using BiUM.Infrastructure.Persistence.ValueConverters;
@@ -22,6 +23,17 @@ namespace BiUM.Specialized.Database;
 public class BaseDbContext : DbContext, IDbContext
 {
     private bool _hardDeleteEnabled;
+    private Guid? _dynamicApiTenantFilterId;
+    private bool _dynamicApiWriteBlocked;
+
+    private static readonly PropertyInfo _dynamicApiTenantFilterIdProperty =
+        typeof(BaseDbContext).GetProperty(nameof(DynamicApiTenantFilterId), BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    private static readonly PropertyInfo _dynamicApiTenantFilterActiveProperty =
+        typeof(BaseDbContext).GetProperty(nameof(DynamicApiTenantFilterActive), BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    private static readonly MethodInfo _efConstantMethod =
+        typeof(EF).GetMethod(nameof(EF.Constant))!.MakeGenericMethod(typeof(bool));
 
     private readonly EntitySaveChangesInterceptor? _entitySaveChangesInterceptor;
     private readonly SaveChangesInterceptor? _boltSaveChangesInterceptor;
@@ -90,6 +102,23 @@ public class BaseDbContext : DbContext, IDbContext
     public DbSet<DomainTranslationDetail> DomainTranslationDetails => Set<DomainTranslationDetail>();
 
     public bool HardDeleteEnabled => _hardDeleteEnabled;
+
+    internal Guid? DynamicApiTenantFilterId => _dynamicApiTenantFilterId;
+
+    internal bool DynamicApiTenantFilterActive => _dynamicApiTenantFilterId.HasValue;
+
+    internal bool DynamicApiWriteBlocked => _dynamicApiWriteBlocked;
+
+    internal IDisposable BeginDynamicApiScope(Guid? tenantFilterId, bool writeBlocked)
+    {
+        var previousTenantFilterId = _dynamicApiTenantFilterId;
+        var previousWriteBlocked = _dynamicApiWriteBlocked;
+
+        _dynamicApiTenantFilterId = tenantFilterId;
+        _dynamicApiWriteBlocked = writeBlocked;
+
+        return new DynamicApiScope(this, previousTenantFilterId, previousWriteBlocked);
+    }
 
     protected void EnableHardDelete()
     {
@@ -170,7 +199,7 @@ public class BaseDbContext : DbContext, IDbContext
             else
             {
                 var filter = Expression.Lambda(Expression.Equal(deletedProp, Expression.Constant(false)), parameter);
-                modelBuilder.Entity(entityType.ClrType).HasQueryFilter(filter);
+                modelBuilder.Entity(entityType.ClrType).HasQueryFilter(WithDynamicApiTenantFilter(entityType.ClrType, filter));
             }
         }
 
@@ -184,6 +213,53 @@ public class BaseDbContext : DbContext, IDbContext
         }
 
         base.OnModelCreating(modelBuilder);
+    }
+
+    private LambdaExpression WithDynamicApiTenantFilter(Type clrType, LambdaExpression filter)
+    {
+        if (!typeof(ITenantBaseEntity).IsAssignableFrom(clrType))
+        {
+            return filter;
+        }
+
+        var parameter = filter.Parameters[0];
+        var tenantId = Expression.Property(parameter, nameof(ITenantBaseEntity.TenantId));
+        var context = Expression.Constant(this, typeof(BaseDbContext));
+        var scopeTenantId = Expression.Property(context, _dynamicApiTenantFilterIdProperty);
+        var scopeInactive = Expression.Not(Expression.Call(_efConstantMethod, Expression.Property(context, _dynamicApiTenantFilterActiveProperty)));
+        var ownRow = Expression.Equal(Expression.Convert(tenantId, typeof(Guid?)), scopeTenantId);
+        var systemRow = Expression.Equal(tenantId, Expression.Constant(Ids.Customer.System.Id));
+        var sharedRow = Expression.Equal(tenantId, Expression.Constant(Guid.Empty));
+        var tenantFilter = Expression.OrElse(scopeInactive, Expression.OrElse(ownRow, Expression.OrElse(systemRow, sharedRow)));
+
+        return Expression.Lambda(Expression.AndAlso(filter.Body, tenantFilter), parameter);
+    }
+
+    private sealed class DynamicApiScope : IDisposable
+    {
+        private readonly BaseDbContext _context;
+        private readonly Guid? _previousTenantFilterId;
+        private readonly bool _previousWriteBlocked;
+        private bool _disposed;
+
+        public DynamicApiScope(BaseDbContext context, Guid? previousTenantFilterId, bool previousWriteBlocked)
+        {
+            _context = context;
+            _previousTenantFilterId = previousTenantFilterId;
+            _previousWriteBlocked = previousWriteBlocked;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _context._dynamicApiTenantFilterId = _previousTenantFilterId;
+            _context._dynamicApiWriteBlocked = _previousWriteBlocked;
+        }
     }
 
     private string? GetNotDeletedIndexFilter()
@@ -228,24 +304,28 @@ public class BaseDbContext : DbContext, IDbContext
     private void ApplyCompensationFilter<TEntity>(ModelBuilder modelBuilder)
         where TEntity : class, IBaseEntity, ICompensation
     {
-        modelBuilder.Entity<TEntity>().HasQueryFilter(e =>
+        Expression<Func<TEntity, bool>> filter = e =>
             !e.Deleted &&
             (e.CStatus == null ||
              e.CStatus == CompensationStatusCodes.Committed ||
-             e.CompensationSessionId == GetCurrentCompensationSessionId()));
+             e.CompensationSessionId == GetCurrentCompensationSessionId());
+
+        modelBuilder.Entity(typeof(TEntity)).HasQueryFilter(WithDynamicApiTenantFilter(typeof(TEntity), filter));
     }
 
     // IReadableCompensation: commit edilmiş + UR/DR (herkese açık pending) + kendi session'ının pending kayıtları görünür.
     private void ApplyReadableCompensationFilter<TEntity>(ModelBuilder modelBuilder)
         where TEntity : class, IBaseEntity, IReadableCompensation
     {
-        modelBuilder.Entity<TEntity>().HasQueryFilter(e =>
+        Expression<Func<TEntity, bool>> filter = e =>
             !e.Deleted &&
             (e.CStatus == null ||
              e.CStatus == CompensationStatusCodes.Committed ||
              e.CStatus == CompensationStatusCodes.UpdateReadable ||
              e.CStatus == CompensationStatusCodes.DeleteReadable ||
-             e.CompensationSessionId == GetCurrentCompensationSessionId()));
+             e.CompensationSessionId == GetCurrentCompensationSessionId());
+
+        modelBuilder.Entity(typeof(TEntity)).HasQueryFilter(WithDynamicApiTenantFilter(typeof(TEntity), filter));
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)

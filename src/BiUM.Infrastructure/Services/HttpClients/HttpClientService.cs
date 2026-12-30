@@ -21,6 +21,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -52,6 +53,7 @@ public class HttpClientService : IHttpClientsService
 
     private const string DeserializationFailedErrorCode = "deserialization_failed";
     private const string UnexpectedSuccessErrorCode = "unexpected_success_response";
+    internal const string ExternalServiceErrorCode = "external_service_error";
 
     private static readonly TimeSpan Timeout = new(0, 5, 0);
     private static readonly TimeSpan ServiceInfoL1CacheTtl = TimeSpan.FromMinutes(2);
@@ -1729,24 +1731,21 @@ public class HttpClientService : IHttpClientsService
     {
         try
         {
-            var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
-
             if (external)
             {
                 var externalResult = new ApiResponse();
 
                 if (!isSuccessful)
                 {
-                    externalResult.AddMessage(new ResponseMessage()
-                    {
-                        Code = UnexpectedSuccessErrorCode,
-                        Message = "The response was expected to be an error, but indicates success.",
-                        Severity = MessageSeverity.Warning
-                    });
+                    var body = await response.Content.ReadAsStringAsync(cancellationToken);
+
+                    externalResult.AddMessage(CreateExternalServiceError(response, body));
                 }
 
                 return externalResult;
             }
+
+            var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
 
             var result = await JsonSerializer.DeserializeAsync<ApiResponse>(responseStream, _jsonSerializerOptions, cancellationToken);
 
@@ -1801,29 +1800,28 @@ public class HttpClientService : IHttpClientsService
     {
         try
         {
-            var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
-
             if (external)
             {
-                var externalValue = await JsonSerializer.DeserializeAsync<TResponse>(responseStream, _jsonSerializerOptions, cancellationToken);
-
-                var externalResult = new ApiResponse<TResponse>
-                {
-                    Value = externalValue
-                };
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                var externalResult = new ApiResponse<TResponse>();
 
                 if (!isSuccessful)
                 {
-                    externalResult.AddMessage(new ResponseMessage()
-                    {
-                        Code = UnexpectedSuccessErrorCode,
-                        Message = "The response was expected to be an error, but indicates success.",
-                        Severity = MessageSeverity.Warning
-                    });
+                    externalResult.Value = TryDeserializeExternalErrorValue<TResponse>(body);
+                    externalResult.AddMessage(CreateExternalServiceError(response, body));
+
+                    return externalResult;
+                }
+
+                if (!string.IsNullOrWhiteSpace(body))
+                {
+                    externalResult.Value = JsonSerializer.Deserialize<TResponse>(body, _jsonSerializerOptions);
                 }
 
                 return externalResult;
             }
+
+            var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
 
             var result = await JsonSerializer.DeserializeAsync<ApiResponse<TResponse>>(responseStream, _jsonSerializerOptions, cancellationToken);
 
@@ -1890,12 +1888,7 @@ public class HttpClientService : IHttpClientsService
 
                 if (!isSuccessful)
                 {
-                    externalResult.AddMessage(new ResponseMessage()
-                    {
-                        Code = UnexpectedSuccessErrorCode,
-                        Message = "The response was expected to be an error, but indicates success.",
-                        Severity = MessageSeverity.Warning
-                    });
+                    externalResult.AddMessage(CreateExternalServiceError(response, body));
                 }
 
                 return externalResult;
@@ -1931,6 +1924,70 @@ public class HttpClientService : IHttpClientsService
             });
 
             return result;
+        }
+    }
+
+    private ResponseMessage CreateExternalServiceError(HttpResponseMessage response, string? body)
+    {
+        var status = (int)response.StatusCode;
+
+        return new ResponseMessage()
+        {
+            Code = ExternalServiceErrorCode,
+            Message = $"The external service returned HTTP {status}.",
+            Exception = _isProductionLike ? null : FormatExternalServiceErrorDetail(response, body),
+            Severity = MessageSeverity.Error
+        };
+    }
+
+    private TResponse? TryDeserializeExternalErrorValue<TResponse>(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return default;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<TResponse>(body, _jsonSerializerOptions);
+        }
+        catch (Exception)
+        {
+            return default;
+        }
+    }
+
+    private static string FormatExternalServiceErrorDetail(HttpResponseMessage response, string? body)
+    {
+        var detail = $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}";
+
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return detail;
+        }
+
+        return $"{detail}: {TruncateForFailureLog(body, FailureLogJsonMaxChars)}";
+    }
+
+    private static string ReadExternalServiceErrorBodyForLog(HttpResponseMessage? response, ApiResponse result)
+    {
+        if (response is null || !result.Messages.Any(static m => m.Code == ExternalServiceErrorCode))
+        {
+            return "-";
+        }
+
+        try
+        {
+            using var stream = response.Content.ReadAsStream();
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+
+            var body = reader.ReadToEnd();
+
+            return string.IsNullOrWhiteSpace(body) ? "-" : TruncateForFailureLog(body, FailureLogJsonMaxChars);
+        }
+        catch (Exception)
+        {
+            return "-";
         }
     }
 
@@ -2000,27 +2057,44 @@ public class HttpClientService : IHttpClientsService
     {
         try
         {
-            var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
-
             if (external)
             {
-                var externalValue = await JsonSerializer.DeserializeAsync<PaginatedApiResponse<TResponse>>(responseStream, _jsonSerializerOptions, cancellationToken);
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+
+                if (!isSuccessful)
+                {
+                    var externalError = new PaginatedApiResponse<TResponse>();
+
+                    externalError.AddMessage(CreateExternalServiceError(response, body));
+
+                    return externalError;
+                }
+
+                if (string.IsNullOrWhiteSpace(body))
+                {
+                    return new PaginatedApiResponse<TResponse>();
+                }
+
+                var externalValue = JsonSerializer.Deserialize<PaginatedApiResponse<TResponse>>(body, _jsonSerializerOptions);
 
                 if (externalValue is not null)
                 {
-                    if (!isSuccessful)
-                    {
-                        externalValue.AddMessage(new ResponseMessage()
-                        {
-                            Code = UnexpectedSuccessErrorCode,
-                            Message = "The response was expected to be an error, but indicates success.",
-                            Severity = MessageSeverity.Warning
-                        });
-                    }
-
                     return externalValue;
                 }
+
+                var externalDeserializationError = new PaginatedApiResponse<TResponse>();
+
+                externalDeserializationError.AddMessage(new ResponseMessage()
+                {
+                    Code = DeserializationFailedErrorCode,
+                    Message = "Unable to deserialize the response",
+                    Severity = MessageSeverity.Error
+                });
+
+                return externalDeserializationError;
             }
+
+            var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
 
             var result = await JsonSerializer.DeserializeAsync<PaginatedApiResponse<TResponse>>(responseStream, _jsonSerializerOptions, cancellationToken);
 
@@ -2139,7 +2213,7 @@ public class HttpClientService : IHttpClientsService
         }
 
         _logger.LogError(
-            "HttpClient {Operation} {Method} {Url} HTTP={HttpStatus} ServiceId={ServiceId} ApiSuccess={ApiSuccess} Details={Details} Request={Request}",
+            "HttpClient {Operation} {Method} {Url} HTTP={HttpStatus} ServiceId={ServiceId} ApiSuccess={ApiSuccess} Details={Details} Request={Request} ResponseBody={ResponseBody}",
             operation,
             method?.Method ?? "-",
             TruncateUrlForLog(url),
@@ -2147,7 +2221,8 @@ public class HttpClientService : IHttpClientsService
             serviceId,
             result.Success,
             ApiResponseLogSummary.Format(result),
-            requestSummary ?? "-");
+            requestSummary ?? "-",
+            ReadExternalServiceErrorBodyForLog(httpResponse, result));
     }
 
     private string FormatOutboundRequestForLog(

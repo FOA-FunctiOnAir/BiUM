@@ -1,3 +1,4 @@
+using BiUM.Core.Authorization;
 using BiUM.Core.Database;
 using BiUM.Core.MessageBroker;
 using BiUM.Core.MessageBroker.RabbitMQ;
@@ -16,15 +17,18 @@ public sealed class TransactionalUnitOfWorkRunner : ITransactionalUnitOfWorkRunn
     private readonly IDbContext? _db;
     private readonly IRabbitMQClient? _rabbitMQClient;
     private readonly ILogger<TransactionalUnitOfWorkRunner> _logger;
+    private readonly ICorrelationContextAccessor? _correlationContextAccessor;
 
     public TransactionalUnitOfWorkRunner(
         IDbContext? db = null,
         IRabbitMQClient? rabbitMQClient = null,
-        ILogger<TransactionalUnitOfWorkRunner>? logger = null)
+        ILogger<TransactionalUnitOfWorkRunner>? logger = null,
+        ICorrelationContextAccessor? correlationContextAccessor = null)
     {
         _db = db;
         _rabbitMQClient = rabbitMQClient;
         _logger = logger ?? NullLogger<TransactionalUnitOfWorkRunner>.Instance;
+        _correlationContextAccessor = correlationContextAccessor;
     }
 
     public async Task RunAsync(Func<Task> action, CancellationToken cancellationToken = default)
@@ -54,7 +58,7 @@ public sealed class TransactionalUnitOfWorkRunner : ITransactionalUnitOfWorkRunn
                     await transaction.DisposeAsync();
                 }
 
-                await AfterCommitEventDispatcher.FlushAsync(afterCommitScope, _rabbitMQClient, _logger);
+                await AfterCommitEventDispatcher.FlushAsync(afterCommitScope, _rabbitMQClient, _logger, _correlationContextAccessor);
             }
             catch
             {

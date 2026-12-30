@@ -13,7 +13,7 @@ internal sealed class ApiResponseLoggingFilter(ILogger<ApiResponseLoggingFilter>
     {
         var resultContext = await next();
 
-        if (resultContext.Result is not ObjectResult { Value: ApiResponse response })
+        if (resultContext.Result is not ObjectResult { Value: ApiResponse response } || context.HttpContext.Items.ContainsKey(RequestBindingFilter.HandledKey))
         {
             return;
         }

@@ -37,6 +37,13 @@ Outbound HTTP istemcisi aynı sözleşmeyi kullanır; bkz. [Agents.HttpClientSer
   - `async` alt metotta atanan bağlam **çağırana ulaşmaz**; çağıranın da görmesi gerekiyorsa alt metot yeni bağlamı döndürür, atamayı çağıran yapar.
   - **`null` atamak** geçerli tutamacı temizler; aynı tutamacı paylaşan çağıran ve alt akışlar da boş görür.
 
+## 4c. Geçici bağlam (`WithTenant`, `BeginScope`, `BeginTenantScope`)
+
+- `CorrelationContext.WithTenant(tenantId, applicationId?)`: diğer alanları koruyarak firma (ve verilirse uygulama) değişmiş kopya döner; `null` ya da `Guid.Empty` uygulama verilmemiş sayılır ve mevcut uygulama korunur; firma değiştiyse `TenantName` boşaltılır.
+- `ICorrelationContextAccessor.BeginScope(context)` (`BiUM.Core.Authorization.CorrelationContextAccessorExtensions`): bağlamı atar, `Dispose`'ta önceki bağlamı (null dahil) geri yükler; iç içe kullanılabilir. `BeginTenantScope(tenantId, applicationId?)` mevcut bağlamdan (yoksa yeni `CorrelationId` ile boş bağlamdan) `WithTenant` kopyası açar.
+- Kullanım: bir istek / handler içinde birden çok firma adına iş yapılacaksa her firma `using (accessor.BeginTenantScope(tenantId, appId)) { ... }` içinde işlenir. Senkron çağrıdan dönen `IDisposable` aynı async metotta açılıp kapandığı için atama alt çağrılara akar ve blok sonunda geri alınır.
+- Commit sonrası kuyruğa giren olaylar kuyruğa girdikleri andaki bağlamla yayınlanır ([Agents.MessageBroker.md](Agents.MessageBroker.md) §4.1.1); olayda firma alanı kuralı §6b.
+
 ## 4b. `ICorrelationContextProvider`
 
 - **`CorrelationContextProvider`** (`BiUM.Infrastructure/Services/Authorization/CorrelationContextProvider.cs`): `Get()` önce **`ICorrelationContextAccessor`** üzerinden döner; accessor boşsa gelen istekteki `x-correlation-context` header’ından deserialize eder. İstek içinde accessor güncellenirse (ör. yeni telafi oturumu) `Get()` ile okunan değer stale kalmaz.

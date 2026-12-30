@@ -10,6 +10,7 @@ namespace BiUM.Specialized.Services.DynamicExporter;
 
 public partial class DynamicExporterService : BaseRepository, IDynamicExporterService
 {
+    private readonly IServiceProvider _serviceProvider;
     private readonly IHttpClientsService _httpClientsService;
     private readonly ITransactionalUnitOfWorkRunner _unitOfWorkRunner;
     private readonly DynamicExporterOptions _options;
@@ -21,6 +22,7 @@ public partial class DynamicExporterService : BaseRepository, IDynamicExporterSe
         IOptions<DynamicExporterOptions> options)
         : base(serviceProvider, dbContext)
     {
+        _serviceProvider = serviceProvider;
         _httpClientsService = serviceProvider.GetRequiredService<IHttpClientsService>();
         _unitOfWorkRunner = unitOfWorkRunner;
         _options = options.Value;

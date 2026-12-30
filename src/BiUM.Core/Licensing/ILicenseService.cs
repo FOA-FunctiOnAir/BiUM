@@ -13,6 +13,8 @@ public interface ILicenseService
 
     Task<LicenseCheckResult> CheckCapacityAsync(string featureCode, long requested, Guid? holderId, CancellationToken cancellationToken);
 
+    Task<LicenseCheckResult> CheckCapacityAsync(Guid holderId, string featureCode, decimal additional, CancellationToken cancellationToken);
+
     Task<LicenseCheckResult> CheckQuotaAsync(string featureCode, long amount, LicenseScope scope, CancellationToken cancellationToken);
 
     Task<LicenseCheckResult> ConsumeQuotaAsync(string featureCode, long amount, LicenseScope scope, CancellationToken cancellationToken);

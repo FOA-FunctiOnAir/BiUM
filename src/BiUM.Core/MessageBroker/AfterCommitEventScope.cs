@@ -1,5 +1,7 @@
+using BiUM.Contract.Models;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,7 +11,7 @@ public sealed class AfterCommitEventScope
 {
     private static readonly AsyncLocal<AfterCommitEventScope?> Ambient = new();
 
-    private readonly List<IBaseEvent> _events = [];
+    private readonly List<AfterCommitEvent> _events = [];
     private readonly List<Func<Task>> _actions = [];
     private readonly Dictionary<Type, object> _states = [];
 
@@ -33,11 +35,11 @@ public sealed class AfterCommitEventScope
         return scope;
     }
 
-    public void Enqueue(IBaseEvent message)
+    public void Enqueue(IBaseEvent message, CorrelationContext? correlationContext = null)
     {
         lock (_events)
         {
-            _events.Add(message);
+            _events.Add(new AfterCommitEvent(message, correlationContext));
         }
     }
 
@@ -94,6 +96,11 @@ public sealed class AfterCommitEventScope
     }
 
     public IReadOnlyList<IBaseEvent> Drain()
+    {
+        return DrainWithContext().Select(x => x.Message).ToArray();
+    }
+
+    public IReadOnlyList<AfterCommitEvent> DrainWithContext()
     {
         lock (_events)
         {

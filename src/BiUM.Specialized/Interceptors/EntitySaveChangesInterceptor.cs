@@ -251,14 +251,16 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
             return;
         }
 
+        var enqueueContext = _correlationContextProvider.Get();
+
         foreach (var entityEvent in _entityEventBuffer)
         {
-            afterCommitScope.Enqueue(entityEvent);
+            afterCommitScope.Enqueue(entityEvent, enqueueContext);
         }
 
         foreach (var auditEvent in _auditBuffer)
         {
-            afterCommitScope.Enqueue(auditEvent);
+            afterCommitScope.Enqueue(auditEvent, enqueueContext);
         }
 
         if (_entityChangeBuffer.Count > 0)
@@ -267,7 +269,7 @@ public class EntitySaveChangesInterceptor : SaveChangesInterceptor
             {
                 var created = CreateEntityChangesEvent();
 
-                afterCommitScope.Enqueue(created);
+                afterCommitScope.Enqueue(created, enqueueContext);
 
                 return created;
             });

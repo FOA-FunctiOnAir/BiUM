@@ -9,6 +9,7 @@ namespace BiUM.Core.MessageBroker.Events;
 public partial class SendInformationEvent : BaseEvent
 {
     public Guid? ApplicationId { get; set; }
+    public Guid? TenantId { get; set; }
     public string Code { get; set; } = string.Empty;
     public Guid CustomerId { get; set; }
     public Dictionary<string, string> Parameters { get; set; } = [];

@@ -49,6 +49,15 @@ Bu belge, ASP.NET Core pipeline’da BiUM’un eklediği middleware ve filtreler
 
 `BiUM.Specialized/ApplicationExtensions.Services.cs` içinde:
 
+- **`RequestBindingFilter`** (`RequestBindingFilter.Register`, sıra `FilterOrder = -2000`: MVC'nin 415 filtresinden sonra, `CompensatableApiActionFilter` / `LicenseQuotaActionFilter` ve ms filtrelerinden önce). `SuppressModelStateInvalidFilter = true` olduğu için MVC okunamayan isteği action'a null komutla iletirdi (500 + NRE / `ArgumentNullException`); bu filtre isteği action'a gelmeden keser:
+  - `[FromBody]` parametresi bağlanamadıysa ve gövde doluysa (bozuk JSON, `Guid` gibi katı tiplerde tip uyuşmazlığı, bozuk UTF-8, `null` gövde) → 400.
+  - Gövde boşsa yalnız null olamayan referans tipi parametrede 400; nullable (`Command?`), varsayılan değerli, `EmptyBodyBehavior.Allow` ve struct (`JsonElement`) parametreler gövdesiz geçer.
+  - Query / route / form / header tip dönüşüm hatası (`id=abc`, `count=x`, `active=1`) → 400. Boş değer, `null` ve `undefined` (büyük/küçük harf duyarsız) hata sayılmaz; parametre null / varsayılan kalır.
+  - Dönüşüm hataları `RequestBindingMessages` ile ayırt edilir (`MvcOptions.ModelBindingMessageProvider` mesajları işaretli ve değer içermez); örtük `[Required]` (null olamayan `string`) ve diğer doğrulama hataları engellenmez.
+  - BiUM JSON ayarları toleranslıdır (`Guid?` geçersizse null, sayısal tipler `JsonIntConverter` vb. ile 0); bu alanlar hata üretmez.
+  - Yanıt: HTTP 400, `ApiResponse` + tek mesaj `request_invalid` (BiUM çevirisi, bulunamazsa İngilizce varsayılan). Ayrıntı (`Exception`) yalnız `Development` / `PreDevelopment` (ve yerel `IsDevelopment`) ortamında döner; sandbox ve prod'da boştur.
+  - Log: `RequestBindingFilter` kategorisinde tek **Error** satırı — method, path, Content-Type, Content-Length ve parametre + alan yolu + hata metni (`$.items[2].quantity: … LineNumber … BytePositionInLine …`). Gövde ve alan değerleri loglanmaz. `HttpContext.Items[RequestBindingFilter.HandledKey]` ile `ApiResponseLoggingFilter` aynı mesajı ikinci kez yazmaz.
+  - ms handler'larında komut / sorgu nesnesinin null kontrolü gerekmez (`command is null`, `query?.Id` içindeki `?.`); alan kontrolleri (`query.Id` null mu) kalır.
 - **`ApiResponseTransactionRollbackFilter`**: `ApiResponse.Success == false` → `HttpContext.Items[ApiResponseTransactionRollbackFilter.RollbackRequestedKey] = true` → `RequestTransactionMiddleware`, `next()` sonrası bu bayrağı görürse exception atmadan (normal response akışını bozmadan) DB transaction'ı rollback eder.
 - **`ApiResponseLoggingFilter`**: `ObjectResult` içindeki `ApiResponse` / `ApiResponse<T>` için her `ResponseMessage` şiddetine göre log (`Error` → **`LogError`**, `Warning` → **`LogWarning`**, `Information` → **`LogDebug`**); istek yolu log alanına eklenir.
 - **`CompensatableApiActionFilter`**: Telafi oturumu; bkz. [Agents.Compensation.md](Agents.Compensation.md). Yalnız `ICorrelationContextAccessor` enjekte edilir; `ICrudService` / `IDynamicApiService` / `ICompensationService` yalnız `[CompensatableApi]` olan uçta `HttpContext.RequestServices`'ten çözülür (diğer isteklerde hiç oluşturulmaz).

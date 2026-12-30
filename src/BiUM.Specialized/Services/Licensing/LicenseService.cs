@@ -56,7 +56,7 @@ public sealed class LicenseService : ILicenseService
     {
         var entitlements = await _store.GetEntitlementsAsync(holderId);
 
-        return entitlements ?? HolderEntitlements.Empty(holderId);
+        return entitlements ?? HolderEntitlements.CreateUnavailable(holderId);
     }
 
     public async Task<IReadOnlyList<LicensePackageContent>> GetPackageContentsAsync(CancellationToken cancellationToken)
@@ -96,6 +96,45 @@ public sealed class LicenseService : ILicenseService
         var result = LicenseLimitEvaluator.Evaluate(featureCode, entitlements.FindLimit(featureCode, Context.ApplicationId), used, requested);
 
         return await ApplyEnforcementAsync(entitlements, holder, Context.ApplicationId, result, requested, cancellationToken);
+    }
+
+    public async Task<LicenseCheckResult> CheckCapacityAsync(Guid holderId, string featureCode, decimal additional, CancellationToken cancellationToken)
+    {
+        if (IsExemptHolder(holderId))
+        {
+            return LicenseCheckResult.Allow(featureCode);
+        }
+
+        var entitlements = await _store.GetEntitlementsAsync(holderId);
+
+        if (entitlements is null)
+        {
+            _logger.LogWarning("Licence entitlements unavailable for holder {HolderId}; capacity {FeatureCode} is allowed", holderId, featureCode);
+
+            return LicenseCheckResult.Allow(featureCode);
+        }
+
+        var requested = LicenseLimitEvaluator.ToReportedAmount(additional);
+
+        var statusResult = LicenseLimitEvaluator.EvaluateStatus(featureCode, entitlements.GetEffectiveStatus(_dateTimeService.Now), true);
+
+        if (!statusResult.Allowed)
+        {
+            return await ApplyEnforcementAsync(entitlements, holderId, Context.ApplicationId, statusResult, requested, cancellationToken);
+        }
+
+        var limit = entitlements.FindLimit(featureCode, Context.ApplicationId);
+
+        if (additional <= 0 || limit is { } knownLimit && HolderEntitlementsExtensions.IsUnlimited(knownLimit))
+        {
+            return LicenseCheckResult.Allow(featureCode, limit ?? 0);
+        }
+
+        var used = await SumUsageAsync(featureCode, holderId, cancellationToken);
+
+        var result = LicenseLimitEvaluator.EvaluateAmount(featureCode, limit, used, additional);
+
+        return await ApplyEnforcementAsync(entitlements, holderId, Context.ApplicationId, result, requested, cancellationToken);
     }
 
     public Task<LicenseCheckResult> CheckQuotaAsync(string featureCode, long amount, LicenseScope scope, CancellationToken cancellationToken)
@@ -174,6 +213,32 @@ public sealed class LicenseService : ILicenseService
         foreach (var registration in registrations.Where(r => dbContext.Model.FindEntityType(r.EntityType) is not null))
         {
             used += await registration.CountAsync(dbContext, holderId, cancellationToken);
+        }
+
+        return used;
+    }
+
+    public async Task<decimal> SumUsageAsync(string featureCode, Guid holderId, CancellationToken cancellationToken)
+    {
+        var registrations = _serviceProvider.GetServices<LicenseCapacitySumRegistration>()
+            .Where(r => string.Equals(r.FeatureCode, featureCode, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (registrations.Count == 0)
+        {
+            return await CountUsageAsync(featureCode, holderId, cancellationToken);
+        }
+
+        if (_serviceProvider.GetService<IDbContext>() is not DbContext dbContext)
+        {
+            return 0;
+        }
+
+        decimal used = 0;
+
+        foreach (var registration in registrations.Where(r => dbContext.Model.FindEntityType(r.EntityType) is not null))
+        {
+            used += await registration.SumAsync(dbContext, holderId, cancellationToken);
         }
 
         return used;

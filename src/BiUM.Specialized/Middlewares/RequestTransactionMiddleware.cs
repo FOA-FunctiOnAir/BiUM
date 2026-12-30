@@ -1,3 +1,4 @@
+using BiUM.Core.Authorization;
 using BiUM.Core.Compensation;
 using BiUM.Core.Database;
 using BiUM.Core.MessageBroker;
@@ -87,7 +88,11 @@ public sealed class RequestTransactionMiddleware(RequestDelegate next)
                     await transaction.DisposeAsync();
                 }
 
-                await AfterCommitEventDispatcher.FlushAsync(afterCommitScope, context.RequestServices.GetService<IRabbitMQClient>(), logger);
+                await AfterCommitEventDispatcher.FlushAsync(
+                    afterCommitScope,
+                    context.RequestServices.GetService<IRabbitMQClient>(),
+                    logger,
+                    context.RequestServices.GetService<ICorrelationContextAccessor>());
 
                 afterCommitScope?.End();
 

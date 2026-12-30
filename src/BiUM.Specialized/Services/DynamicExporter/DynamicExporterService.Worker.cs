@@ -13,6 +13,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -56,6 +57,8 @@ public sealed class DynamicExportBackgroundService : BackgroundService
 public partial class DynamicExporterService
 {
     internal const string ExportTimeoutMessage = "export_timeout";
+
+    internal const string ExportSourceNotFoundMessage = "export_source_not_found";
 
     internal static readonly string InstanceName = Environment.MachineName;
 
@@ -223,110 +226,31 @@ public partial class DynamicExporterService
 
     private async Task ProcessSingleExportAsync(DomainDynamicExportRequest request, CancellationToken cancellationToken)
     {
+        IDynamicExportSource? source = null;
+        DynamicExportSourceContext? sourceContext = null;
+
         try
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(TimeSpan.FromMinutes(_options.TotalJobTimeoutMinutes));
 
-            var rows = new List<IDictionary<string, object?>>();
-            var pageStart = 0;
-            var truncated = false;
-            int? sourceTotal = null;
-
-            var sourceParameters = BuildSourceParameters(request.SourceParameters);
-            var lastHeartbeat = DateTime.UtcNow;
-
-            for (var page = 0; page < _options.MaxFetchPages; page++)
+            if (DynamicExportSources.TryGetKey(request.SourceUrl, out var sourceKey))
             {
-                timeoutCts.Token.ThrowIfCancellationRequested();
+                source = FindSource(sourceKey);
+                sourceContext = CreateSourceContext(request);
 
-                if (DateTime.UtcNow - lastHeartbeat >= ClaimHeartbeatInterval)
-                {
-                    if (!await RefreshClaimAsync(request.Id, timeoutCts.Token))
-                    {
-                        DbContext.DomainDynamicExportRequests.Entry(request).State = EntityState.Detached;
-
-                        return;
-                    }
-
-                    lastHeartbeat = DateTime.UtcNow;
-                }
-
-                var responseJson = await FetchSourcePageAsync(
-                    request.SourceUrl,
-                    sourceParameters,
-                    pageStart,
-                    _options.FetchPageSize,
-                    timeoutCts.Token);
-                var pageRows = DynamicExportExcelWriter.ExtractRowsFromApiResponse(responseJson);
-
-                if (page == 0)
-                {
-                    sourceTotal = TryReadTotalCount(responseJson);
-                }
-
-                if (pageRows.Count == 0)
-                {
-                    break;
-                }
-
-                foreach (var row in pageRows)
-                {
-                    if (rows.Count >= _options.MaxExportRows)
-                    {
-                        truncated = true;
-                        break;
-                    }
-
-                    rows.Add(row);
-                }
-
-                if (truncated)
-                {
-                    break;
-                }
-
-                if (sourceTotal is int total && rows.Count >= total)
-                {
-                    break;
-                }
-
-                if (!sourceTotal.HasValue && pageRows.Count < _options.FetchPageSize)
-                {
-                    break;
-                }
-
-                pageStart += pageRows.Count;
-            }
-
-            var bytes = DynamicExportExcelWriter.WriteRows(rows, UserTimeZone.Current ?? UserTimeZone.Resolve(UserTimeZone.DefaultTimeZoneId));
-            var fileName = $"{SanitizeFileName(request.Name)}.{request.Format}";
-
-            var file = await DbContext.DomainDynamicExportFiles
-                .FirstOrDefaultAsync(f => f.ExportRequestId == request.Id, cancellationToken);
-
-            if (file is null)
-            {
-                file = new DomainDynamicExportFile
-                {
-                    ExportRequestId = request.Id,
-                    Content = bytes
-                };
-                _ = DbContext.DomainDynamicExportFiles.Add(file);
+                await ProcessSourceExportAsync(request, source, sourceContext, timeoutCts.Token);
             }
             else
             {
-                file.Content = bytes;
-                _ = DbContext.DomainDynamicExportFiles.Update(file);
+                await ProcessHttpExportAsync(request, timeoutCts.Token);
             }
+        }
+        catch (DynamicExportClaimLostException)
+        {
+            DbContext.DomainDynamicExportRequests.Entry(request).State = EntityState.Detached;
 
-            request.Status = Ids.Parameter.DynamicExportRequestStatus.Values.Ready;
-            request.FileName = fileName;
-            request.MimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-            request.RowCount = rows.Count;
-            request.SourceTotalCount = sourceTotal;
-            request.Truncated = truncated;
-            request.ErrorMessage = null;
+            return;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -342,7 +266,235 @@ public partial class DynamicExporterService
         }
 
         await SaveChangesInUnitOfWorkAsync(CancellationToken.None);
+
+        if (source is not null && sourceContext is not null)
+        {
+            await NotifySourceAsync(request, source, sourceContext);
+        }
     }
+
+    private async Task NotifySourceAsync(DomainDynamicExportRequest request, IDynamicExportSource source, DynamicExportSourceContext context)
+    {
+        var ready = request.Status == Ids.Parameter.DynamicExportRequestStatus.Values.Ready;
+
+        if (!ready && request.Status != Ids.Parameter.DynamicExportRequestStatus.Values.Failed)
+        {
+            return;
+        }
+
+        try
+        {
+            await source.CompletedAsync(context, ready, request.ErrorMessage, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _serviceProvider.GetService<ILogger<DynamicExporterService>>()?.LogWarning(ex, "The export source {SourceKey} could not handle the completion of request {RequestId}", source.Key, request.Id);
+        }
+    }
+
+    private async Task ProcessHttpExportAsync(DomainDynamicExportRequest request, CancellationToken cancellationToken)
+    {
+        var rows = new List<IDictionary<string, object?>>();
+        var pageStart = 0;
+        var truncated = false;
+        int? sourceTotal = null;
+
+        var sourceParameters = BuildSourceParameters(request.SourceParameters);
+        var lastHeartbeat = DateTime.UtcNow;
+
+        for (var page = 0; page < _options.MaxFetchPages; page++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (DateTime.UtcNow - lastHeartbeat >= ClaimHeartbeatInterval)
+            {
+                if (!await RefreshClaimAsync(request.Id, cancellationToken))
+                {
+                    throw new DynamicExportClaimLostException();
+                }
+
+                lastHeartbeat = DateTime.UtcNow;
+            }
+
+            var responseJson = await FetchSourcePageAsync(
+                request.SourceUrl,
+                sourceParameters,
+                pageStart,
+                _options.FetchPageSize,
+                cancellationToken);
+            var pageRows = DynamicExportExcelWriter.ExtractRowsFromApiResponse(responseJson);
+
+            if (page == 0)
+            {
+                sourceTotal = TryReadTotalCount(responseJson);
+            }
+
+            if (pageRows.Count == 0)
+            {
+                break;
+            }
+
+            foreach (var row in pageRows)
+            {
+                if (rows.Count >= _options.MaxExportRows)
+                {
+                    truncated = true;
+                    break;
+                }
+
+                rows.Add(row);
+            }
+
+            if (truncated)
+            {
+                break;
+            }
+
+            if (sourceTotal is int total && rows.Count >= total)
+            {
+                break;
+            }
+
+            if (!sourceTotal.HasValue && pageRows.Count < _options.FetchPageSize)
+            {
+                break;
+            }
+
+            pageStart += pageRows.Count;
+        }
+
+        var timeZone = ExportTimeZone();
+        var format = DynamicExportFormats.Normalize(request.Format);
+
+        if (format is DynamicExportFormats.Csv or DynamicExportFormats.Pdf or DynamicExportFormats.Docx)
+        {
+            var writer = DynamicExportWriters.Find(format, _serviceProvider) ?? throw new InvalidOperationException(DynamicExportWriters.FormatNotSupportedMessage);
+
+            if (DynamicExportFormats.IsDocument(format) && rows.Count > _options.MaxDocumentRows)
+            {
+                rows = rows.Take(_options.MaxDocumentRows).ToList();
+                truncated = true;
+            }
+
+            var document = DynamicExportDocument.FromRows(request.Name, rows, truncated, sourceTotal);
+
+            await StoreFileAsync(request, writer.Write(document, timeZone), $"{SanitizeFileName(request.Name)}.{writer.Format}", writer.MimeType, document, cancellationToken);
+
+            return;
+        }
+
+        var bytes = DynamicExportExcelWriter.WriteRows(rows, timeZone);
+
+        await StoreFileAsync(
+            request,
+            bytes,
+            $"{SanitizeFileName(request.Name)}.{request.Format}",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            new DynamicExportDocument { Title = request.Name, RowCount = rows.Count, SourceTotalCount = sourceTotal, Truncated = truncated },
+            cancellationToken);
+    }
+
+    private IDynamicExportSource FindSource(string sourceKey) =>
+        _serviceProvider.GetServices<IDynamicExportSource>().FirstOrDefault(item => string.Equals(item.Key, sourceKey, StringComparison.OrdinalIgnoreCase))
+        ?? throw new InvalidOperationException(ExportSourceNotFoundMessage);
+
+    private DynamicExportSourceContext CreateSourceContext(DomainDynamicExportRequest request)
+    {
+        var format = DynamicExportFormats.Normalize(request.Format);
+        var lastHeartbeat = DateTime.UtcNow;
+
+        async Task KeepAliveAsync(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+
+            if (DateTime.UtcNow - lastHeartbeat < ClaimHeartbeatInterval)
+            {
+                return;
+            }
+
+            if (!await RefreshClaimAsync(request.Id, token))
+            {
+                throw new DynamicExportClaimLostException();
+            }
+
+            lastHeartbeat = DateTime.UtcNow;
+        }
+
+        return new DynamicExportSourceContext
+        {
+            RequestId = request.Id,
+            Name = request.Name,
+            Format = format,
+            Payload = DecryptPayload(request),
+            TenantId = request.TenantId,
+            ApplicationId = request.ApplicationId,
+            UserId = request.CreatedBy ?? Guid.Empty,
+            MaxRows = DynamicExportFormats.IsDocument(format) ? Math.Min(_options.MaxExportRows, _options.MaxDocumentRows) : _options.MaxExportRows,
+            KeepAliveAsync = KeepAliveAsync
+        };
+    }
+
+    private string? DecryptPayload(DomainDynamicExportRequest request)
+    {
+        if (string.IsNullOrEmpty(request.SourceParameters) || string.IsNullOrEmpty(BiAppOptions.EncryptionKey))
+        {
+            return null;
+        }
+
+        try
+        {
+            return EncryptionHelper.Decrypt(request.SourceParameters, BiAppOptions.EncryptionKey);
+        }
+        catch (Exception ex) when (ex is FormatException or CryptographicException or ArgumentException)
+        {
+            _serviceProvider.GetService<ILogger<DynamicExporterService>>()?.LogWarning(ex, "The payload of export request {RequestId} could not be decrypted", request.Id);
+
+            return null;
+        }
+    }
+
+    private async Task ProcessSourceExportAsync(DomainDynamicExportRequest request, IDynamicExportSource source, DynamicExportSourceContext context, CancellationToken cancellationToken)
+    {
+        var writer = DynamicExportWriters.Find(context.Format, _serviceProvider) ?? throw new InvalidOperationException(DynamicExportWriters.FormatNotSupportedMessage);
+        var document = await source.BuildAsync(context, cancellationToken);
+
+        await context.KeepAliveAsync(cancellationToken);
+
+        var timeZone = UserTimeZone.Resolve(document.TimeZoneId) ?? ExportTimeZone();
+
+        await StoreFileAsync(request, writer.Write(document, timeZone), $"{SanitizeFileName(request.Name)}.{writer.Format}", writer.MimeType, document, cancellationToken);
+    }
+
+    private async Task StoreFileAsync(DomainDynamicExportRequest request, byte[] bytes, string fileName, string mimeType, DynamicExportDocument document, CancellationToken cancellationToken)
+    {
+        var file = await DbContext.DomainDynamicExportFiles
+            .FirstOrDefaultAsync(f => f.ExportRequestId == request.Id, cancellationToken);
+
+        if (file is null)
+        {
+            file = new DomainDynamicExportFile
+            {
+                ExportRequestId = request.Id,
+                Content = bytes
+            };
+            _ = DbContext.DomainDynamicExportFiles.Add(file);
+        }
+        else
+        {
+            file.Content = bytes;
+            _ = DbContext.DomainDynamicExportFiles.Update(file);
+        }
+
+        request.Status = Ids.Parameter.DynamicExportRequestStatus.Values.Ready;
+        request.FileName = fileName;
+        request.MimeType = mimeType;
+        request.RowCount = document.RowCount;
+        request.SourceTotalCount = document.SourceTotalCount;
+        request.Truncated = document.Truncated;
+        request.ErrorMessage = null;
+    }
+
+    private static TimeZoneInfo ExportTimeZone() => UserTimeZone.Current ?? UserTimeZone.Resolve(UserTimeZone.DefaultTimeZoneId) ?? TimeZoneInfo.Utc;
 
     private Task SaveChangesInUnitOfWorkAsync(CancellationToken cancellationToken) =>
         _unitOfWorkRunner.RunAsync(() => DbContext.SaveChangesAsync(cancellationToken), cancellationToken);

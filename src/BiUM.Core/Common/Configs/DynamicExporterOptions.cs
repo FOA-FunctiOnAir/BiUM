@@ -8,6 +8,8 @@ public class DynamicExporterOptions
 
     public int MaxExportRows { get; set; } = 1_000_000;
 
+    public int MaxDocumentRows { get; set; } = 5_000;
+
     public int MaxFetchPages { get; set; } = 500;
 
     public int TotalJobTimeoutMinutes { get; set; } = 60;

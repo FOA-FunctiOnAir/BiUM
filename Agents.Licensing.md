@@ -13,14 +13,14 @@ BiUM gives every microservice the licence checks of the platform licensing syste
 | `LicenseHolderType` (`Corporate`, `Individual`) | |
 | `HolderEntitlements` | `HolderId`, `HolderType`, `Status`, `StatusValidUntil` (UTC), `NextStatus`, `PackageIds`, `FlagFeatures`, `Limits` (`EntitlementLimit { FeatureCode, ApplicationId?, Quantity, Scope?, Period? }`, `Period` null = `Monthly`, already summed per feature/application; an application entry is the full limit for that application), `ApplicationPackages` (`EntitlementPackage { PackageId, ApplicationId }` — packages of application-scoped products, bought per application; default empty, old JSON without it still deserializes), `UserQuotas` (`LicenseUserQuota`, firm-defined per-user caps, §4a; only for corporate holders), `Enforced` (default `true`; `false` = observe mode, §2a). `HolderEntitlements.Empty(holderId)`. |
 | `HolderEntitlementsExtensions` | `GetEffectiveStatus(utcNow)` (after `StatusValidUntil` the `NextStatus` — or the next step of Active → ReadOnly → Suspended → Passive — is effective), `FindLimitEntry` / `FindLimit(featureCode, applicationId)` (application entry, else general entry, else `null`), `GetLimit` (`FindLimit ?? 0`), `GetEffectiveQuotaScope(featureCode, applicationId, requestedScope)` (matched entry's `Scope` ?? requested), `HasPackage(packageId, applicationId)` (`PackageIds` contains it, or `ApplicationPackages` has the pair for that application — Gateway / Configuration / any package check must use this with the request application id instead of `PackageIds.Contains`), `HasFlagFeature`, `FindUserQuota(featureCode, applicationId, userId, roleType)` (§4a), `GetStatusDeniedMessageCode(status, writeOperation)`, `IsUnlimited(limit)` (`Quantity < 0` = unlimited). |
-| `LicenseLimitEvaluator` | `Evaluate(featureCode, limit?, used, requested)` (`null` limit → `license_feature_required`, over limit → `license_limit_exceeded`), `EvaluateStatus(featureCode, status, writeOperation)`. |
+| `LicenseLimitEvaluator` | `Evaluate(featureCode, limit?, used, requested)` (`null` limit → `license_feature_required`, over limit → `license_limit_exceeded`), `EvaluateAmount(featureCode, limit?, decimal used, decimal requested)` (sum capacity, §3a: denied only when `requested > 0` and `used + requested > limit`), `ToReportedAmount(decimal)` (ceiling to `long`, used for `Used` / `Requested` of sum features), `EvaluateStatus(featureCode, status, writeOperation)`. |
 | `LicensePackageContent` / `LicensePackageResource` | Package → screens (`ResourceId`) and optional actions (`ActionId` null = whole screen). |
 | `LicenseCheckResult` | `Allowed`, `FeatureCode`, `Limit`, `Used`, `MessageCode`, `Observed`; `Allow(...)` / `Deny(...)` / `Observe(denied)` (allowed copy of a denial with `Observed = true`, §2a). |
-| `ILicenseService` | `GetEntitlementsAsync`, `GetPackageContentsAsync`, `CheckCapacityAsync`, `CheckQuotaAsync`, `ConsumeQuotaAsync`, `ReportExceededAsync(holderId, applicationId, result, requested, enforced)`, `HasFeatureAsync`, `InvalidateAsync`. |
+| `ILicenseService` | `GetEntitlementsAsync`, `GetPackageContentsAsync`, `CheckCapacityAsync(featureCode, requested, holderId?)` (count), `CheckCapacityAsync(holderId, featureCode, decimal additional)` (sum, §3a), `CheckQuotaAsync`, `ConsumeQuotaAsync`, `ReportExceededAsync(holderId, applicationId, result, requested, enforced)`, `HasFeatureAsync`, `InvalidateAsync`. |
 | `LicenseException(LicenseCheckResult)` | Thrown by the capacity check; mapped to HTTP 402 (§5). |
 | `[LicenseQuota(featureCode, scope)] { Amount = 1 }` | Endpoint quota (§4). |
 | `ILicensePendingEntity { bool LicensePending }` | Required for `MarkPending`. |
-| `LicenseUsageDto { FeatureCode, Used }` | `GET /api/base/License/GetUsage`. |
+| `LicenseUsageDto { FeatureCode, Used, UsedAmount? }` | `GET /api/base/License/GetUsage`. `UsedAmount` = exact decimal total, only for sum features (§3a); `Used` = its ceiling. |
 | `LicenseMessageCodes` | `license_limit_exceeded`, `license_feature_required`, `license_read_only`, `license_suspended`, `license_passive`, `license_usage_access_denied`, `license_user_quota_exceeded` (§4a). Translations are seeded by BiUM in every ms (`LicenseTranslationSeedData`, an `IBiUMTranslationSeedSource`). |
 | `LicenseCacheKeys` | Redis keys, TTLs and quota key/expiry (§2, §4). |
 | `LicenseCheckSuppressionScope` | `using (LicenseCheckSuppressionScope.Begin())` skips capacity checks (admin tools, backfills). Capacity checks are also skipped while `EntityEventSuppressionScope` is active (seed, Bolt equalize). |
@@ -35,7 +35,8 @@ Holder resolution: `CorrelationContext.TenantId`. `Guid.Empty` and the System te
 - Redis `biapp:subscription:package-contents` (JSON list, TTL 12 h) → miss: `Ids.Service.SubscriptionGetFwPackageContents`.
 - `LicenseEntitlementStore` (singleton): pod memory copy 60 s (`IMemoryCache`), single-flight per key (concurrent callers share one load), Redis and HTTP failures are logged and return `null`. A `null` result (no data or failure) is remembered for 60 s (`MissingTtl`, memory key `bium:license-missing:*`) so a missing holder does not cause an HTTP call per request; `InvalidateHolderAsync` / `InvalidateCatalogAsync` clear it too. The HTTP call runs in its own DI scope through `ILicenseEntitlementSource` (`HttpLicenseEntitlementSource`; tests replace it).
 - Status is evaluated at read time with `GetEffectiveStatus(IDateTimeService.Now)`, so time-based transitions do not depend on TTLs.
-- When entitlements cannot be read (Subscription down, Redis down and HTTP failing) capacity and quota checks **fail open** (allowed + warning log). `GetEntitlementsAsync` then returns `HolderEntitlements.Empty(holderId)` without caching it.
+- **Last known licence:** every successful Subscription read is also written to Redis `bium:license-last:{key}` (TTL 30 days, `LicenseCacheKeys.LastKnown` / `LastKnownTtl`) and to a pod memory copy (same TTL). The `bium:` prefix keeps it out of Subscription's own invalidation and the Bolt `biapp:subscription:*` cleanup; `InvalidateHolderAsync` does not remove it (the next successful read overwrites it). When the Subscription read fails (`null` or exception) the last known copy is returned with `HolderEntitlements.Stale = true` (memory 60 s, then the source is tried again) and every check (capacity, sum capacity, quota, status, flags) uses it normally. A licence cancelled just before an outage can therefore stay usable until Subscription answers again.
+- When entitlements cannot be read and no last known copy exists, capacity and quota checks **fail open** (allowed + warning log). `ILicenseService.GetEntitlementsAsync` then returns `HolderEntitlements.CreateUnavailable(holderId)`: `Unavailable = true`, `Enforced = false`, `Status = None`, not cached. Consumers that read entitlements directly must treat `Unavailable` as "unknown", not "no licence" (allow, like BiUM), e.g. Energy "no meter for an unlicensed customer"; Configuration menu filtering already returns unrestricted because `Enforced` is false.
 - Without Redis (`RedisOptions:Default:Enable` false) entitlements come from HTTP + memory only, and quotas cannot be counted (allowed + warning).
 
 ## 2a. Observe mode and exceedance reports
@@ -60,6 +61,35 @@ services.AddLicenseCapacity<Meter>(LicenseCodes.EnergyMeter, m => m.Active, m =>
 - The lock handles are kept by the scoped `LicenseCapacityLockScope` until the DI scope ends (after `RequestTransactionMiddleware` / `TransactionalUnitOfWorkRunner` commit), so concurrent requests count committed rows. Long-lived scopes keep the lock longer.
 - Limit lookup uses the request `ApplicationId` (application entry first, then general).
 - `ILicenseService.CheckCapacityAsync(featureCode, requested, holderId)` runs the same evaluation without saving (DB count through `IDbContext`).
+- A feature code is either a count (`AddLicenseCapacity`) or a sum (`AddLicenseCapacitySum`, §3a); registering both kinds for one code throws `ArgumentException`.
+
+## 3a. Sum capacity (`AddLicenseCapacitySum<TEntity>`)
+
+The limit is a total of a decimal value (e.g. kW) instead of a row count.
+
+```csharp
+services.AddLicenseCapacitySum<Meter>(
+    LicenseCodes.EnergyPower,
+    m => m.Active,
+    m => m.MeterType == MeterTypes.Grid ? m.ContractPower ?? 0 : m.MeterType == MeterTypes.Solar ? m.InstalledPower ?? 0 : 0,
+    m => m.Site!.CustomerId,
+    CapacityExceededBehavior.MarkPending);
+services.AddLicenseCapacitySum<MeterStorage>(
+    LicenseCodes.EnergyPower,
+    s => s.Active,
+    s => Math.Max(s.MaxChargePower, s.MaxDischargePower),
+    s => s.Meter!.Site!.CustomerId,
+    CapacityExceededBehavior.MarkPending);
+```
+
+- Signature: `AddLicenseCapacitySum<TEntity>(string featureCode, Expression<Func<TEntity, bool>> filter, Expression<Func<TEntity, decimal>> value, Expression<Func<TEntity, Guid>>? holder = null, CapacityExceededBehavior onExceeded = Reject)`; registration class `LicenseCapacitySumRegistration<TEntity>`. `holder` / `MarkPending` rules are the same as §3 (default `TenantId`, `ILicensePendingEntity` required). Several registrations with the same feature code (different entities) are summed per holder.
+- `holder` must be a property path from the entity (`e => e.CustomerId`, `e => e.Site.CustomerId`, `e => e.Meter.Site.CustomerId`; `Convert` and `Nullable.Value` are allowed), otherwise `ArgumentException`. `filter` and `value` must use the entity's own columns only (they are compiled and also run on `OriginalValues.ToObject()`, which has no navigations); all three are translated by EF for the DB total.
+- A row contributes `max(0, value)` when it is not deleted, the filter is true and it is not `LicensePending`. Per tracked change: current contribution (holder, value) vs original contribution (holder of the original state, original value). A holder is checked only when some change *increases* its total (added row, value increase, filter turned true, pending cleared, moved to it); then status gate (any increase) and, when the net change for the holder is positive and the limit is not unlimited, lock `license-capacity:{holderId}:{featureCode}` → `used = DB total (all registrations of the feature) − original contributions of the changed rows + current contributions of the non-increasing changes` → `EvaluateAmount(limit, used, sum of the increasing rows' values)`; exceeded = `used + increase > limit`. Decreases are never blocked, even when the holder is already over the limit.
+- Over the limit (enforced): `Reject` → `LicenseException`; `MarkPending` → increasing rows are taken in change-tracker order and kept while they fit (first fit), the others get `LicensePending = true` (a pending row is not counted at all, also when its change was a value increase). Observe mode (`Enforced = false`) only reports; System / empty holders are exempt; entitlement unavailable → fail open; suppression scopes as §1.
+- Holder resolution with navigations: the first member must be a reference navigation on the dependent side (FK on `TEntity`). Current holder: the loaded navigation chain is used (EF fix-up also links tracked principals, so a new site + new meter in one save works); when a navigation is not loaded the holder is read from the DB through the FK (`Set<Principal>().Where(key == fk).Select(rest of the path)`, single-column keys only, cached per save). Original holder: same, but when the FK changed it is read from the DB by the original FK value. An unresolved holder (FK points to nothing, composite key, principal-side navigation not loaded) is logged as a warning and that row is not enforced.
+- Limitation: only rows of the registered entities are tracked. When the holder changes through a principal (e.g. a site moves to another customer, the meters themselves do not change) nothing is checked on save, and a modified row whose FK did not change keeps the holder of its loaded / DB principal for both states. Such flows must call `ILicenseService.CheckCapacityAsync(newHolderId, featureCode, movedTotal)` before saving.
+- `ILicenseService.CheckCapacityAsync(Guid holderId, string featureCode, decimal additional, CancellationToken)`: exempt holder / missing entitlements → allowed; status gate; `additional <= 0` or unlimited → allowed (no DB read); else `EvaluateAmount(limit, DB total of the feature for the holder, additional)` (a count feature uses its row count). The limit is looked up with the request `ApplicationId`. A denial is reported and, in observe mode, returned as `LicenseCheckResult.Observe(denied)` (`Allowed = true`, `Observed = true`), like the other checks. `Used` / `Limit` in the result are `long` (`Used` = ceiling of the decimal total).
+- `LicenseService.SumUsageAsync(featureCode, holderId)` returns the decimal DB total (count for count features).
 
 ## 4. Quota (`[LicenseQuota]`, `ConsumeQuotaAsync`)
 
@@ -87,7 +117,7 @@ A corporate holder can cap how much of its own quota pool a user may use in one 
 
 ## 6. Usage endpoint
 
-`GET /api/base/License/GetUsage?holderId=` (`LicenseController`, `[ServiceCatalog(false)]`) → `ApiResponse<List<LicenseUsageDto>>`, one entry per registered feature code (count = not pending, filter true, holder). `holderId` defaults to the request tenant. Allowed when the request tenant is System, the request has an application client (`CorrelationContext.ClientId`) or the tenant is the holder itself; otherwise `license_usage_access_denied`. Subscription calls it per ms through the target-microservice overloads of `IHttpClientsService` (`Get<List<LicenseUsageDto>>("/api/base/License/GetUsage", targetMicroserviceId, …)`).
+`GET /api/base/License/GetUsage?holderId=` (`LicenseController`, `[ServiceCatalog(false)]`) → `ApiResponse<List<LicenseUsageDto>>`, one entry per registered feature code (count = not pending, filter true, holder; sum features (§3a): `UsedAmount` = decimal total, `Used` = its ceiling). `holderId` defaults to the request tenant. Allowed when the request tenant is System, the request has an application client (`CorrelationContext.ClientId`) or the tenant is the holder itself; otherwise `license_usage_access_denied`. Subscription calls it per ms through the target-microservice overloads of `IHttpClientsService` (`Get<List<LicenseUsageDto>>("/api/base/License/GetUsage", targetMicroserviceId, …)`).
 
 ## 7. Events and cache invalidation
 

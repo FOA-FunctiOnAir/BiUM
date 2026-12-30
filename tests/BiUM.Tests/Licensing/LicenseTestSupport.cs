@@ -22,6 +22,30 @@ public sealed class LicenseMeterEntity : BaseEntity, ILicensePendingEntity
     public bool LicensePending { get; set; }
 }
 
+public sealed class LicenseSumSiteEntity : BaseEntity
+{
+    public Guid CustomerId { get; set; }
+}
+
+public sealed class LicenseSumMeterEntity : BaseEntity, ILicensePendingEntity
+{
+    public Guid SiteId { get; set; }
+    public LicenseSumSiteEntity? Site { get; set; }
+    public int MeterType { get; set; }
+    public decimal? ContractPower { get; set; }
+    public decimal? InstalledPower { get; set; }
+    public bool LicensePending { get; set; }
+}
+
+public sealed class LicenseSumStorageEntity : BaseEntity, ILicensePendingEntity
+{
+    public Guid MeterId { get; set; }
+    public LicenseSumMeterEntity? Meter { get; set; }
+    public decimal MaxChargePower { get; set; }
+    public decimal MaxDischargePower { get; set; }
+    public bool LicensePending { get; set; }
+}
+
 public sealed class LicenseTestDbContext : BaseDbContext
 {
     public LicenseTestDbContext(IServiceProvider serviceProvider, DbContextOptions<LicenseTestDbContext> options, EntitySaveChangesInterceptor interceptor)
@@ -31,6 +55,9 @@ public sealed class LicenseTestDbContext : BaseDbContext
 
     public DbSet<LicenseSeatEntity> Seats => Set<LicenseSeatEntity>();
     public DbSet<LicenseMeterEntity> Meters => Set<LicenseMeterEntity>();
+    public DbSet<LicenseSumSiteEntity> SumSites => Set<LicenseSumSiteEntity>();
+    public DbSet<LicenseSumMeterEntity> SumMeters => Set<LicenseSumMeterEntity>();
+    public DbSet<LicenseSumStorageEntity> SumStorages => Set<LicenseSumStorageEntity>();
 }
 
 public sealed class FakeLicenseEntitlementSource : ILicenseEntitlementSource

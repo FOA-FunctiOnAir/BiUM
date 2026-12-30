@@ -12,9 +12,10 @@ using System.Threading.Tasks;
 
 namespace BiUM.Specialized.Services.Licensing;
 
-public sealed class LicenseCapacityEnforcer
+public sealed partial class LicenseCapacityEnforcer
 {
     private readonly IReadOnlyList<LicenseCapacityRegistration> _registrations;
+    private readonly IReadOnlyList<LicenseCapacitySumRegistration> _sumRegistrations;
     private readonly LicenseEntitlementStore _store;
     private readonly LicenseCapacityLockScope _lockScope;
     private readonly ICorrelationContextAccessor _correlationContextAccessor;
@@ -29,9 +30,11 @@ public sealed class LicenseCapacityEnforcer
         ICorrelationContextAccessor correlationContextAccessor,
         IDateTimeService dateTimeService,
         LicenseExceededReporter exceededReporter,
-        ILogger<LicenseCapacityEnforcer> logger)
+        ILogger<LicenseCapacityEnforcer> logger,
+        IEnumerable<LicenseCapacitySumRegistration>? sumRegistrations = null)
     {
         _registrations = registrations.ToList();
+        _sumRegistrations = sumRegistrations?.ToList() ?? [];
         _store = store;
         _lockScope = lockScope;
         _correlationContextAccessor = correlationContextAccessor;
@@ -40,17 +43,19 @@ public sealed class LicenseCapacityEnforcer
         _logger = logger;
     }
 
-    public bool HasRegistrations => _registrations.Count > 0;
+    public bool HasRegistrations => _registrations.Count > 0 || _sumRegistrations.Count > 0;
 
     public async Task EnforceAsync(DbContext dbContext, CancellationToken cancellationToken)
     {
-        if (_registrations.Count == 0 || LicenseCheckSuppressionScope.IsSuppressed || EntityEventSuppressionScope.IsSuppressed)
+        if (!HasRegistrations || LicenseCheckSuppressionScope.IsSuppressed || EntityEventSuppressionScope.IsSuppressed)
         {
             return;
         }
 
         var context = _correlationContextAccessor.CorrelationContext;
         var fallbackHolderId = context?.TenantId;
+
+        await EnforceSumAsync(dbContext, fallbackHolderId, context?.ApplicationId, cancellationToken);
 
         foreach (var featureGroup in _registrations.GroupBy(r => r.FeatureCode, StringComparer.OrdinalIgnoreCase))
         {

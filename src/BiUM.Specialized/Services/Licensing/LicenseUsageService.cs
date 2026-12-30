@@ -17,6 +17,7 @@ namespace BiUM.Specialized.Services.Licensing;
 public sealed class LicenseUsageService : ILicenseUsageService
 {
     private readonly IEnumerable<LicenseCapacityRegistration> _registrations;
+    private readonly IEnumerable<LicenseCapacitySumRegistration> _sumRegistrations;
     private readonly ICorrelationContextAccessor _correlationContextAccessor;
     private readonly ITranslationService _translationService;
     private readonly IServiceProvider _serviceProvider;
@@ -25,9 +26,11 @@ public sealed class LicenseUsageService : ILicenseUsageService
         IEnumerable<LicenseCapacityRegistration> registrations,
         ICorrelationContextAccessor correlationContextAccessor,
         ITranslationService translationService,
-        IServiceProvider serviceProvider)
+        IServiceProvider serviceProvider,
+        IEnumerable<LicenseCapacitySumRegistration>? sumRegistrations = null)
     {
         _registrations = registrations;
+        _sumRegistrations = sumRegistrations ?? [];
         _correlationContextAccessor = correlationContextAccessor;
         _translationService = translationService;
         _serviceProvider = serviceProvider;
@@ -82,6 +85,26 @@ public sealed class LicenseUsageService : ILicenseUsageService
             {
                 FeatureCode = featureGroup.Key,
                 Used = used
+            });
+        }
+
+        foreach (var featureGroup in _sumRegistrations.GroupBy(r => r.FeatureCode, StringComparer.OrdinalIgnoreCase))
+        {
+            decimal used = 0;
+
+            if (dbContext is not null)
+            {
+                foreach (var registration in featureGroup.Where(r => dbContext.Model.FindEntityType(r.EntityType) is not null))
+                {
+                    used += await registration.SumAsync(dbContext, holder, cancellationToken);
+                }
+            }
+
+            usage.Add(new LicenseUsageDto
+            {
+                FeatureCode = featureGroup.Key,
+                Used = LicenseLimitEvaluator.ToReportedAmount(used),
+                UsedAmount = used
             });
         }
 

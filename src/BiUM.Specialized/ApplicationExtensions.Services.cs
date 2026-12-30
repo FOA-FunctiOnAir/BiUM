@@ -48,6 +48,7 @@ public static partial class ApplicationExtensions
             .AddControllersAsServices()
             .AddMvcOptions(options =>
             {
+                RequestBindingFilter.Register(options);
                 options.Filters.Add<ApiResponseTransactionRollbackFilter>();
                 options.Filters.Add<ApiResponseLoggingFilter>();
                 options.Filters.Add<CompensatableApiActionFilter>();

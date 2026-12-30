@@ -10,6 +10,8 @@ public interface IDynamicExporterService
 {
     Task<ApiResponse<DynamicExportRequestDto>> SaveExportRequestAsync(SaveExportRequestCommand command, CancellationToken cancellationToken);
 
+    Task<DynamicExportRequestDto> QueueSourceExportAsync(QueueSourceExportCommand command, CancellationToken cancellationToken);
+
     Task<ApiResponse<DynamicExportRequestDto>> GetExportRequestAsync(GetExportRequestQuery query, CancellationToken cancellationToken);
 
     Task<PaginatedApiResponse<DynamicExportRequestDto>> GetExportRequestsAsync(GetExportRequestsQuery query, CancellationToken cancellationToken);

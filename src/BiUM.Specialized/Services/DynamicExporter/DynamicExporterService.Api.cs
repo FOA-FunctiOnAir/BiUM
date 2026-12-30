@@ -8,6 +8,7 @@ using BiUM.Specialized.Common.Utils;
 using BiUM.Specialized.Database;
 using Microsoft.EntityFrameworkCore;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Text.Json;
@@ -18,6 +19,12 @@ namespace BiUM.Specialized.Services.DynamicExporter;
 
 public partial class DynamicExporterService
 {
+    internal const string ExportSourceNotAllowedMessage = "export_source_not_allowed";
+
+    internal const string ExportUserRequiredMessage = "export_user_required";
+
+    internal const string ExportEncryptionKeyRequiredMessage = "export_encryption_key_required";
+
     public async Task<ApiResponse<DynamicExportRequestDto>> SaveExportRequestAsync(
         SaveExportRequestCommand command,
         CancellationToken cancellationToken)
@@ -29,6 +36,13 @@ public partial class DynamicExporterService
         if (userId is null || userId == Guid.Empty)
         {
             await AddMessage(response, "export_user_required", cancellationToken);
+
+            return response;
+        }
+
+        if (DynamicExportSources.TryGetKey(command.SourceUrl, out _))
+        {
+            await AddMessage(response, ExportSourceNotAllowedMessage, cancellationToken);
 
             return response;
         }
@@ -65,6 +79,44 @@ public partial class DynamicExporterService
         return response;
     }
 
+    public async Task<DynamicExportRequestDto> QueueSourceExportAsync(QueueSourceExportCommand command, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(command.SourceKey))
+        {
+            throw new ArgumentException("The export source key is required.", nameof(command));
+        }
+
+        var userId = CorrelationContext.User?.Id;
+
+        if (userId is null || userId == Guid.Empty)
+        {
+            throw new InvalidOperationException(ExportUserRequiredMessage);
+        }
+
+        if (command.Payload is not null && string.IsNullOrEmpty(BiAppOptions.EncryptionKey))
+        {
+            throw new InvalidOperationException(ExportEncryptionKeyRequiredMessage);
+        }
+
+        var request = new DomainDynamicExportRequest
+        {
+            Id = GuidGenerator.New(),
+            TenantId = command.TenantId ?? CorrelationContext.TenantId ?? Guid.Empty,
+            ApplicationId = command.ApplicationId ?? CorrelationContext.ApplicationId,
+            Name = string.IsNullOrWhiteSpace(command.Name) ? "Export" : command.Name.Trim(),
+            Status = Ids.Parameter.DynamicExportRequestStatus.Values.Pending,
+            SourceUrl = DynamicExportSources.Url(command.SourceKey.Trim()),
+            SourceParameters = command.Payload is null ? null : EncryptionHelper.Encrypt(command.Payload, BiAppOptions.EncryptionKey),
+            Format = DynamicExportFormats.Normalize(command.Format),
+            ExpiresAt = DateTime.UtcNow.AddDays(_options.TtlDays)
+        };
+
+        _ = DbContext.DomainDynamicExportRequests.Add(request);
+        await SaveChangesInUnitOfWorkAsync(cancellationToken);
+
+        return MapRequest(request);
+    }
+
     public async Task<ApiResponse<DynamicExportRequestDto>> GetExportRequestAsync(GetExportRequestQuery query, CancellationToken cancellationToken)
     {
         var response = new ApiResponse<DynamicExportRequestDto>();
@@ -78,6 +130,8 @@ public partial class DynamicExporterService
         }
 
         response.Value = MapRequest(request);
+
+        await PrepareForDisplayAsync([response.Value], cancellationToken);
 
         return response;
     }
@@ -98,13 +152,48 @@ public partial class DynamicExporterService
             requests = requests.Where(r => r.Status == statusId);
         }
 
-        return await requests
+        var response = await requests
             .OrderByDescending(r => r.Created)
             .ToPaginatedListAsync<DomainDynamicExportRequest, DynamicExportRequestDto>(
                 PaginationQuery.ToPageBaseQuery(query.PageStart, query.PageSize),
                 Mapper,
                 cancellationToken: cancellationToken);
+
+        await PrepareForDisplayAsync(response.Value ?? [], cancellationToken);
+
+        return response;
     }
+
+    private async Task PrepareForDisplayAsync(IReadOnlyList<DynamicExportRequestDto> requests, CancellationToken cancellationToken)
+    {
+        var translations = new Dictionary<string, string?>(StringComparer.Ordinal);
+
+        foreach (var request in requests)
+        {
+            if (DynamicExportSources.TryGetKey(request.SourceUrl, out _))
+            {
+                request.SourceParameters = null;
+            }
+
+            if (request.ErrorMessage is not { Length: > 0 } code || !IsMessageCode(code))
+            {
+                continue;
+            }
+
+            if (!translations.TryGetValue(code, out var translated))
+            {
+                translated = await TranslationService.GetValueAsync(code, cancellationToken);
+                translations[code] = translated;
+            }
+
+            if (!string.IsNullOrWhiteSpace(translated))
+            {
+                request.ErrorMessage = translated;
+            }
+        }
+    }
+
+    private static bool IsMessageCode(string value) => value.Length <= 100 && value.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '_');
 
     public async Task<ApiResponse> DeleteExportRequestAsync(DeleteExportRequestCommand command, CancellationToken cancellationToken)
     {
@@ -219,7 +308,7 @@ public partial class DynamicExporterService
             Status = request.Status,
             SourceUrl = request.SourceUrl,
             SourceMicroserviceId = request.SourceMicroserviceId,
-            SourceParameters = request.SourceParameters,
+            SourceParameters = DynamicExportSources.TryGetKey(request.SourceUrl, out _) ? null : request.SourceParameters,
             Format = request.Format,
             FileName = request.FileName,
             MimeType = request.MimeType,

@@ -17,6 +17,8 @@ public sealed class LicenseEntitlementStore
 
     private const string MissingKeyPrefix = "bium:license-missing:";
 
+    private const string LastKnownMemoryKeyPrefix = "bium:license-last:";
+
     public static readonly TimeSpan MissingTtl = TimeSpan.FromSeconds(60);
 
     private readonly IMemoryCache _memoryCache;
@@ -109,16 +111,32 @@ public sealed class LicenseEntitlementStore
 
             if (value is null)
             {
-                using var scope = _serviceScopeFactory.CreateScope();
-
-                var source = scope.ServiceProvider.GetRequiredService<ILicenseEntitlementSource>();
-
-                value = await fetch(source);
+                value = await FetchAsync(key, fetch);
 
                 if (value is not null)
                 {
-                    await WriteRedisAsync(key, value);
+                    await WriteRedisAsync(key, value, LicenseCacheKeys.RedisTtl);
+                    await WriteLastKnownAsync(key, value);
                 }
+                else
+                {
+                    var lastKnown = await ReadLastKnownAsync<T>(key);
+
+                    if (lastKnown is not null)
+                    {
+                        _logger.LogWarning("Licence data for {Key} could not be loaded; the last known value is used", key);
+
+                        var stale = MarkStale(lastKnown);
+
+                        _memoryCache.Set(MemoryKeyPrefix + key, stale, MissingTtl);
+
+                        return stale;
+                    }
+                }
+            }
+            else
+            {
+                _memoryCache.Set(LastKnownMemoryKeyPrefix + key, value, LicenseCacheKeys.LastKnownTtl);
             }
 
             if (value is not null)
@@ -146,6 +164,50 @@ public sealed class LicenseEntitlementStore
         }
     }
 
+    private async Task<T?> FetchAsync<T>(string key, Func<ILicenseEntitlementSource, Task<T?>> fetch)
+        where T : class
+    {
+        try
+        {
+            using var scope = _serviceScopeFactory.CreateScope();
+
+            var source = scope.ServiceProvider.GetRequiredService<ILicenseEntitlementSource>();
+
+            return await fetch(source);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Licence data for {Key} could not be fetched from Subscription", key);
+
+            return null;
+        }
+    }
+
+    private async Task WriteLastKnownAsync<T>(string key, T value)
+        where T : class
+    {
+        _memoryCache.Set(LastKnownMemoryKeyPrefix + key, value, LicenseCacheKeys.LastKnownTtl);
+
+        await WriteRedisAsync(LicenseCacheKeys.LastKnown(key), value, LicenseCacheKeys.LastKnownTtl);
+    }
+
+    private async Task<T?> ReadLastKnownAsync<T>(string key)
+        where T : class
+    {
+        if (_memoryCache.TryGetValue(LastKnownMemoryKeyPrefix + key, out T? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        return await ReadRedisAsync<T>(LicenseCacheKeys.LastKnown(key));
+    }
+
+    private static T MarkStale<T>(T value)
+        where T : class
+    {
+        return value is HolderEntitlements entitlements ? (T)(object)entitlements.AsStale() : value;
+    }
+
     private async Task<T?> ReadRedisAsync<T>(string key)
         where T : class
     {
@@ -168,7 +230,7 @@ public sealed class LicenseEntitlementStore
         }
     }
 
-    private async Task WriteRedisAsync<T>(string key, T value)
+    private async Task WriteRedisAsync<T>(string key, T value, TimeSpan ttl)
     {
         if (_redisClient is null)
         {
@@ -177,7 +239,7 @@ public sealed class LicenseEntitlementStore
 
         try
         {
-            await _redisClient.AddAsync(key, value, LicenseCacheKeys.RedisTtl);
+            await _redisClient.AddAsync(key, value, ttl);
         }
         catch (Exception ex)
         {

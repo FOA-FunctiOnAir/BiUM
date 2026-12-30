@@ -10,15 +10,22 @@ public static class LicenseCacheKeys
     public const string QuotaPrefix = "biapp:subscription:quota:";
     public const string UserQuotaPrefix = "biapp:subscription:quota-user:";
     public const string ExceededReportPrefix = "bium:license-exceeded:";
+    public const string LastKnownPrefix = "bium:license-last:";
 
     public static readonly TimeSpan RedisTtl = TimeSpan.FromHours(12);
     public static readonly TimeSpan MemoryTtl = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan LastKnownTtl = TimeSpan.FromDays(30);
     public static readonly TimeSpan QuotaRetentionAfterMonth = TimeSpan.FromDays(35);
     public static readonly TimeSpan QuotaRetentionAfterDay = TimeSpan.FromDays(2);
 
     public static string HolderEntitlements(Guid holderId)
     {
         return $"{HolderEntitlementsPrefix}{holderId}";
+    }
+
+    public static string LastKnown(string key)
+    {
+        return $"{LastKnownPrefix}{key}";
     }
 
     public static string Quota(string featureCode, Guid holderId, Guid? applicationId, Guid? userId, DateTime utcNow)

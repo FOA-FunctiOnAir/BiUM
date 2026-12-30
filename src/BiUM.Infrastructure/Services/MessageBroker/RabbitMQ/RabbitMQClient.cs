@@ -163,7 +163,7 @@ internal sealed class RabbitMQClient : IRabbitMQClient, IRabbitMQConsumerSupervi
 
             if (afterCommitScope is not null)
             {
-                afterCommitScope.Enqueue(message);
+                afterCommitScope.Enqueue(message, GetAmbientCorrelationContext());
 
                 return;
             }

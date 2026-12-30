@@ -54,6 +54,27 @@ public sealed partial class CorrelationContext
         };
     }
 
+    public CorrelationContext WithTenant(Guid tenantId, Guid? applicationId = null)
+    {
+        return new CorrelationContext
+        {
+            CorrelationId = CorrelationId,
+            CompensationSessionId = CompensationSessionId,
+            ConnectionId = ConnectionId,
+            TraceId = TraceId,
+            IpAddress = IpAddress,
+            ClientHost = ClientHost,
+            ApplicationId = applicationId is { } newApplicationId && newApplicationId != Guid.Empty ? newApplicationId : ApplicationId,
+            TenantId = tenantId,
+            TenantName = tenantId == TenantId ? TenantName : null,
+            LanguageId = LanguageId,
+            TimeZoneId = TimeZoneId,
+            ResourceId = ResourceId,
+            ClientId = ClientId,
+            User = User
+        };
+    }
+
     public CorrelationContext WithCompensationSessionId(Guid compensationSessionId)
     {
         return new CorrelationContext
